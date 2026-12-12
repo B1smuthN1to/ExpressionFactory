@@ -24,8 +24,8 @@ jobs:
     outputs:
       tag: ${{ steps.tag.outputs.name }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
         with:
           node-version: 24
           cache: npm
@@ -74,31 +74,51 @@ jobs:
           - target: linux
             os: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
         with:
           node-version: 24
           cache: npm
       - run: npm ci
-      - name: Package (macOS)
+      # electron-builder reads an empty CSC_LINK as a certificate path and fails, so the signing
+      # variables are exported only when the secrets exist. Unset means an unsigned build.
+      - name: Configure macOS signing
         if: matrix.target == 'mac'
-        run: npm run dist:mac
+        shell: bash
         env:
           CSC_LINK: ${{ secrets.MAC_CERT_PFX_BASE64 }}
           CSC_KEY_PASSWORD: ${{ secrets.MAC_CERT_PASSWORD }}
           APPLE_ID: ${{ secrets.APPLE_ID }}
           APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-      - name: Package (Windows)
+        run: |
+          for name in CSC_LINK CSC_KEY_PASSWORD APPLE_ID APPLE_APP_SPECIFIC_PASSWORD APPLE_TEAM_ID; do
+            if [ -n "${!name}" ]; then
+              echo "$name=${!name}" >> "$GITHUB_ENV"
+            fi
+          done
+      - name: Configure Windows signing
         if: matrix.target == 'win'
-        run: npm run dist:win
+        shell: bash
         env:
           CSC_LINK: ${{ secrets.WIN_CERT_PFX_BASE64 }}
           CSC_KEY_PASSWORD: ${{ secrets.WIN_CERT_PASSWORD }}
+        run: |
+          for name in CSC_LINK CSC_KEY_PASSWORD; do
+            if [ -n "${!name}" ]; then
+              echo "$name=${!name}" >> "$GITHUB_ENV"
+            fi
+          done
+      - name: Package (macOS)
+        if: matrix.target == 'mac'
+        run: npm run dist:mac
+      - name: Package (Windows)
+        if: matrix.target == 'win'
+        run: npm run dist:win
       - name: Package (Linux)
         if: matrix.target == 'linux'
         run: npm run dist:linux
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v5
         with:
           name: ${{ matrix.target }}
           path: |
@@ -114,7 +134,7 @@ jobs:
     needs: [check, build]
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v5
         with:
           path: artifacts
           merge-multiple: true
