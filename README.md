@@ -2,6 +2,8 @@
 
 A local desktop workspace for creating expression sprites with NovelAI Diffusion V5 or V4.5 and exporting them for Lumiverse.
 
+![Expression Factory showing a project's expression grid, inspector and candidate history](demo1.png)
+
 ## Run it
 
 Use Node.js 24.12 or newer.
