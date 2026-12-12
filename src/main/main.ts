@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, ipcMain, nativeImage, net, protocol, safeStorage, shell, type NativeImage } from "electron";
+import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, net, protocol, safeStorage, shell, type MenuItemConstructorOptions, type NativeImage } from "electron";
 import { randomUUID } from "node:crypto";
 import { mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { basename, dirname, extname, join } from "node:path";
@@ -428,6 +428,42 @@ function registerHandlers() {
   });
 }
 
+async function configureAboutPanel() {
+  const metadata = JSON.parse(await readFile(join(app.getAppPath(), "package.json"), "utf8")) as { author: string; homepage: string };
+  const author = metadata.author.split("<")[0].trim();
+  app.setAboutPanelOptions({
+    applicationName: app.getName(),
+    applicationVersion: app.getVersion(),
+    copyright: `Copyright © ${new Date().getFullYear()} ${author}`,
+    authors: [author],
+    website: metadata.homepage,
+    credits: "Built with Electron, React and Vite. Fonts: Geist and IBM Plex Mono.",
+  });
+}
+
+// Electron's default menu carries Reload and Toggle Developer Tools; this one keeps the standard
+// editing and window roles, which the text fields rely on for their shortcuts, and drops the rest.
+function installMenu() {
+  const about: MenuItemConstructorOptions = { label: `About ${app.getName()}`, click: () => app.showAboutPanel() };
+  const view: MenuItemConstructorOptions = {
+    label: "View",
+    submenu: [{ role: "resetZoom" }, { role: "zoomIn" }, { role: "zoomOut" }, { type: "separator" }, { role: "togglefullscreen" }],
+  };
+  const template: MenuItemConstructorOptions[] = process.platform === "darwin"
+    ? [
+        {
+          label: app.getName(),
+          submenu: [
+            about, { type: "separator" }, { role: "services" }, { type: "separator" },
+            { role: "hide" }, { role: "hideOthers" }, { role: "unhide" }, { type: "separator" }, { role: "quit" },
+          ],
+        },
+        { role: "fileMenu" }, { role: "editMenu" }, view, { role: "windowMenu" },
+      ]
+    : [{ role: "fileMenu" }, { role: "editMenu" }, view, { role: "windowMenu" }, { label: "Help", submenu: [about] }];
+  Menu.setApplicationMenu(Menu.buildFromTemplate(template));
+}
+
 function openWindow() {
   // Windows would stack its own title bar above the in-app one, so hide the frame and
   // keep the native caption buttons over the app's title bar through the overlay.
@@ -437,7 +473,10 @@ function openWindow() {
     backgroundColor: "#181719", title: "Expression Factory",
     titleBarStyle: process.platform === "darwin" ? "hiddenInset" : windows ? "hidden" : "default",
     ...(windows ? { titleBarOverlay: { color: "#222022", symbolColor: "#f2edeb", height: 53 } } : {}),
-    webPreferences: { preload: join(here, "preload.cjs"), sandbox: true, contextIsolation: true, nodeIntegration: false },
+    webPreferences: {
+      preload: join(here, "preload.cjs"), sandbox: true, contextIsolation: true, nodeIntegration: false,
+      devTools: !app.isPackaged,
+    },
   });
   window.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
   window.webContents.on("will-navigate", (event) => event.preventDefault());
@@ -465,6 +504,8 @@ else {
     });
     await restoreToken();
     registerHandlers();
+    await configureAboutPanel();
+    installMenu();
     openWindow();
     app.on("activate", () => { if (!window) openWindow(); });
   }).catch((error: unknown) => {
