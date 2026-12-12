@@ -1,20 +1,17 @@
 name: Release
 
+# A release is cut by bumping "version" in package.json on main. The pushed commit is tagged and
+# the installers built from it are published under that tag.
 on:
   push:
-    tags: ["v*"]
-  workflow_dispatch:
-    inputs:
-      tag:
-        description: "Existing tag to build and release, e.g. v0.1.0"
-        required: true
-        type: string
+    branches: [main]
+    paths: ["package.json"]
 
 permissions:
   contents: write
 
 concurrency:
-  group: release-${{ github.ref }}
+  group: release
   cancel-in-progress: false
 
 jobs:
@@ -22,46 +19,55 @@ jobs:
     name: Check
     runs-on: ubuntu-latest
     outputs:
-      tag: ${{ steps.tag.outputs.name }}
+      version: ${{ steps.version.outputs.version }}
+      release: ${{ steps.version.outputs.release }}
     steps:
       - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
       - uses: actions/setup-node@v5
         with:
           node-version: 24
           cache: npm
-      - run: npm ci
-      - run: npm run typecheck
-      - run: npm test
-      - name: Resolve release tag
-        id: tag
+      - name: Detect version bump
+        id: version
         env:
-          EVENT_NAME: ${{ github.event_name }}
-          INPUT_TAG: ${{ inputs.tag }}
-          REF_NAME: ${{ github.ref_name }}
+          BEFORE: ${{ github.event.before }}
         run: |
-          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
-            tag="$INPUT_TAG"
-          else
-            tag="$REF_NAME"
-          fi
-          case "$tag" in
-            v[0-9]*) ;;
-            *) echo "::error::release tag must look like v1.2.3, got '$tag'"; exit 1 ;;
-          esac
-          echo "name=$tag" >> "$GITHUB_OUTPUT"
-      - name: Match tag to package version
-        env:
-          TAG: ${{ steps.tag.outputs.name }}
-        run: |
+          read_version() {
+            git show "$1:package.json" 2>/dev/null | node -e "
+              let s = '';
+              process.stdin.on('data', (c) => (s += c));
+              process.stdin.on('end', () => { try { process.stdout.write(JSON.parse(s).version); } catch {} });
+            "
+          }
           version="$(node -p "require('./package.json').version")"
-          if [ "${TAG#v}" != "$version" ]; then
-            echo "::error::tag $TAG does not match package.json version $version"
-            exit 1
+          previous=""
+          if [ -n "$BEFORE" ] && [ "$BEFORE" != "0000000000000000000000000000000000000000" ]; then
+            previous="$(read_version "$BEFORE")"
           fi
+          if [ -z "$previous" ]; then
+            previous="$(read_version "HEAD~1")"
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          if [ "$version" = "$previous" ]; then
+            echo "package.json version is still $version; nothing to release"
+            echo "release=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "package.json version $previous -> $version"
+            echo "release=true" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Verify
+        if: steps.version.outputs.release == 'true'
+        run: |
+          npm ci
+          npm run typecheck
+          npm test
 
   build:
     name: Build ${{ matrix.target }}
     needs: check
+    if: needs.check.outputs.release == 'true'
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -130,26 +136,37 @@ jobs:
           if-no-files-found: error
 
   release:
-    name: Draft release
+    name: Release
     needs: [check, build]
+    if: needs.check.outputs.release == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v7
         with:
           path: artifacts
           merge-multiple: true
-      - name: Create draft release
+      - name: Tag and publish
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          TAG: ${{ needs.check.outputs.tag }}
+          VERSION: ${{ needs.check.outputs.version }}
+          SHA: ${{ github.sha }}
         run: |
-          if draft="$(gh release view "$TAG" --json isDraft --jq .isDraft 2>/dev/null)"; then
-            if [ "$draft" != "true" ]; then
-              echo "::error::release $TAG is already published; bump the version and tag again"
+          tag="v$VERSION"
+          if existing="$(gh api "repos/$GH_REPO/git/ref/tags/$tag" --jq .object.sha 2>/dev/null)"; then
+            if [ "$existing" != "$SHA" ]; then
+              echo "::error::tag $tag already exists at $existing; bump the version again"
               exit 1
             fi
-            gh release upload "$TAG" artifacts/* --clobber
           else
-            gh release create "$TAG" artifacts/* --verify-tag --draft --generate-notes --title "$TAG"
+            gh api --method POST "repos/$GH_REPO/git/refs" -f ref="refs/tags/$tag" -f sha="$SHA" >/dev/null
+          fi
+          if draft="$(gh release view "$tag" --json isDraft --jq .isDraft 2>/dev/null)"; then
+            if [ "$draft" != "true" ]; then
+              echo "::error::release $tag is already published; bump the version again"
+              exit 1
+            fi
+            gh release upload "$tag" artifacts/* --clobber
+          else
+            gh release create "$tag" artifacts/* --verify-tag --generate-notes --title "$tag"
           fi
