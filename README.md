@@ -44,20 +44,3 @@ npm run typecheck
 npm test
 npm run build
 ```
-
-## Releases
-
-Pushing a `v*` tag runs the **Release** workflow: it checks the tree, then builds macOS (arm64 and x64), Windows (x64), and Linux (x64) installers and uploads them to a draft GitHub release. Bump `version` in `package.json` first — the tag must match it, or the workflow stops. Review the draft, then publish it.
-
-The same builds run locally with `npm run dist:mac`, `npm run dist:win`, `npm run dist:linux`, or `npm run dist` for the current platform. Output lands in `release/`. Windows packaging needs Windows or Wine, and Linux packaging needs Linux or Docker; macOS packaging needs macOS.
-
-Installers are unsigned unless these repository secrets are set, so Gatekeeper and SmartScreen warn on first launch.
-
-| Secret | Purpose |
-| --- | --- |
-| `MAC_CERT_PFX_BASE64` | base64 of the Developer ID Application `.p12` |
-| `MAC_CERT_PASSWORD` | password for that `.p12` |
-| `APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD`, `APPLE_TEAM_ID` | macOS notarization |
-| `WIN_CERT_PFX_BASE64`, `WIN_CERT_PASSWORD` | Windows Authenticode `.pfx` |
-
-**Actions → Release → Run workflow** rebuilds an existing tag into its draft release.
