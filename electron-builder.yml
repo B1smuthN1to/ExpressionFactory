@@ -1,0 +1,35 @@
+appId: io.github.prolix-oc.expression-factory
+productName: Expression Factory
+directories:
+  output: release
+  buildResources: build
+files:
+  - dist/**/*
+  - package.json
+asar: true
+
+mac:
+  category: public.app-category.graphics-design
+  artifactName: ${name}-${version}-${arch}.${ext}
+  target:
+    - dmg
+    - zip
+  hardenedRuntime: true
+  gatekeeperAssess: false
+
+win:
+  artifactName: ${name}-${version}-${arch}-setup.${ext}
+  target:
+    - nsis
+
+nsis:
+  oneClick: false
+  allowToChangeInstallationDirectory: true
+
+linux:
+  category: Graphics
+  # Names the installed .desktop file after package.json desktopName so it matches Electron's WM_CLASS.
+  syncDesktopName: true
+  target:
+    - AppImage
+    - deb
