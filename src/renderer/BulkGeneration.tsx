@@ -49,13 +49,40 @@ export function BulkDialog({ project, character, action, close, start }: {
       </p>}
       <p className="muted">{generate
         ? "Each empty slot gets one candidate in grid order. Review and approve the sprites you want to export."
-        : "Each slot uses its approved sprite or newest original candidate. Originals with a saved upscale are skipped. Each 2× result needs your approval for export."}</p>
+        : "Each slot uses its approved sprite or newest original candidate. Originals with a saved upscale are skipped. Each 2× result needs your approval for export; you can approve them together when the run finishes."}</p>
       {error && <p role="alert" className="form-error">{error}</p>}
       <div className="dialog-actions">
         <button type="button" onClick={close} disabled={starting}>Cancel</button>
         <button className="primary" disabled={starting || !targets.length}>
           {starting ? "Starting…" : generate ? "Start bulk generation" : "Start bulk upscale"}
         </button>
+      </div>
+    </form>
+  </Modal>;
+}
+
+export function ApproveUpscalesDialog({ characterName, count, close, approve }: {
+  characterName: string; count: number; close: () => void; approve: () => Promise<void>;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const candidates = count === 1 ? "candidate" : "candidates";
+  return <Modal title="Approve upscaled candidates?" close={() => { if (!busy) close(); }}>
+    <form className="form-stack" onSubmit={async (event) => {
+      event.preventDefault();
+      if (busy) return;
+      setBusy(true);
+      setError("");
+      try { await approve(); close(); }
+      catch (error) { setError(messageFor(error)); setBusy(false); }
+    }}>
+      <p className="muted">Bulk upscale saved {count} new 2× {candidates} for <strong>{characterName}</strong>.
+        {" "}Approve {count === 1 ? "it" : "them all"} for export? Each upscale becomes the export sprite for its
+        {" "}expression, replacing any earlier approval.</p>
+      {error && <p role="alert" className="form-error">{error}</p>}
+      <div className="dialog-actions">
+        <button type="button" onClick={close} disabled={busy} autoFocus>Not now</button>
+        <button className="primary" disabled={busy}>{busy ? "Approving…" : "Approve " + count + " " + candidates}</button>
       </div>
     </form>
   </Modal>;

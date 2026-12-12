@@ -7,13 +7,13 @@ import {
   type Project, type Selection,
 } from "../shared/project.js";
 import { dimensionsForSize, modelSpec } from "../shared/models.js";
-import { bulkUpscaleTargets } from "../shared/anlas.js";
+import { bulkUpscaleTargets, upscaleResults } from "../shared/anlas.js";
 import {
   AddExpressionDialog, BulkDeleteDialog, ConnectionDialog, DeleteDialog, ExportDialog, GenerationSettingsDialog, MergeExpressionDialog,
   Modal, NameDialog, expressionScopeLabel, messageFor,
 } from "./dialogs.js";
 import { IdentityForm, PackForm, PANELS, SpriteInspector, type Panel } from "./Inspector.js";
-import { BulkDialog, BulkStatus } from "./BulkGeneration.js";
+import { ApproveUpscalesDialog, BulkDialog, BulkStatus } from "./BulkGeneration.js";
 import {
   DEFAULT_RATIOS, computeColumns, parseStoredRatios, resizeSideToPixels,
   type WorkspaceRatios,
@@ -235,6 +235,8 @@ export function App() {
   const [busy, setBusy] = useState(false);
   const [imageAction, setImageAction] = useState<"generate" | "upscale" | null>(null);
   const [bulk, setBulk] = useState<BulkProgress | null>(null);
+  const [upscaleOffer, setUpscaleOffer] = useState<{ projectId: string; characterName: string; candidateIds: string[] } | null>(null);
+  const upscaleRun = useRef<{ projectId: string; characterName: string; sources: Set<string>; latest: Project | null } | null>(null);
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
   const [ratios, setRatios] = useState<WorkspaceRatios>(loadStoredRatios);
@@ -249,9 +251,16 @@ export function App() {
 
   useEffect(() => {
     if (!api) { setError("Open Expression Factory from the desktop application."); setLoaded(true); return; }
-    const unsubscribe = api.onBulkUpdate(({ progress, project }) => {
+    const unsubscribe = api.onBulkUpdate(({ progress, project: updated }) => {
       setBulk(progress);
-      if (project) acceptProject(project);
+      if (updated) acceptProject(updated);
+      const run = upscaleRun.current;
+      if (!run || progress.action !== "upscale") return;
+      if (updated?.id === run.projectId) run.latest = updated;
+      if (progress.phase === "running" || progress.phase === "stopping") return;
+      upscaleRun.current = null;
+      const candidateIds = run.latest ? upscaleResults(run.latest, run.sources) : [];
+      if (candidateIds.length) setUpscaleOffer({ projectId: run.projectId, characterName: run.characterName, candidateIds });
     });
     void api.load().then(({ projects, token, bulk }) => {
       setProjects(projects);
@@ -538,7 +547,7 @@ export function App() {
 
   useEffect(() => {
     const keydown = (event: KeyboardEvent) => {
-      if (modal || panel !== "Sprite" || event.repeat || (!event.metaKey && !event.ctrlKey) || event.key !== "Enter") return;
+      if (modal || upscaleOffer || panel !== "Sprite" || event.repeat || (!event.metaKey && !event.ctrlKey) || event.key !== "Enter") return;
       event.preventDefault();
       void requestImage("generate");
     };
@@ -811,7 +820,13 @@ export function App() {
       project={project} character={character} action={modal === "bulkGenerate" ? "generate" : "upscale"}
       close={() => setModal(null)} start={async (outfitIds, quotedAnlas) => {
         if (modal === "bulkGenerate") await api.generateBulk(project.id, character.id, outfitIds);
-        else await api.upscaleBulk(project.id, character.id, outfitIds, quotedAnlas);
+        else {
+          // Arm before the run starts: its first saved upscale can arrive before this call resolves.
+          upscaleRun.current = { projectId: project.id, characterName: character.name, latest: null,
+            sources: new Set(bulkUpscaleTargets(project, character, outfitIds).map(({ source }) => source.id)) };
+          try { await api.upscaleBulk(project.id, character.id, outfitIds, quotedAnlas); }
+          catch (error) { upscaleRun.current = null; throw error; }
+        }
         setNotice("");
       }} />}
     {modal === "deleteCandidate" && project && selection && candidate && <DeleteDialog
@@ -857,6 +872,13 @@ export function App() {
         {affectedApprovals ? " (including " + affectedApprovals + " approved for export)" : ""}.
       </p>}
     </DeleteDialog>}
+    {upscaleOffer && <ApproveUpscalesDialog characterName={upscaleOffer.characterName} count={upscaleOffer.candidateIds.length}
+      close={() => setUpscaleOffer(null)} approve={async () => {
+        const { projectId, characterName, candidateIds } = upscaleOffer;
+        acceptProject(await api.edit(projectId, { kind: "approveCandidates", candidateIds }));
+        setNotice("Approved " + candidateIds.length + (candidateIds.length === 1 ? " upscaled candidate" : " upscaled candidates")
+          + " for " + characterName);
+      }} />}
     {project && modal && typeof modal === "object" &&
       <CandidatePreview project={project} target={modal} background={background} close={() => setModal(null)} />}
   </div>;

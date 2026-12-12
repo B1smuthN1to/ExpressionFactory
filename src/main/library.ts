@@ -8,7 +8,7 @@ import {
   DEFAULT_SETTINGS, DEFAULT_STYLE_PROMPT, characterForOutfits, expressionForOutfits, expressionOutfitIds,
   expressionsNamed, findSelection, projectWideExpression, requireCharacterOutfits, slotKey,
   slotsForCharacter, slotsForEmotion, slugify,
-  type Candidate, type Edit, type Emotion, type ExpressionScope, type Named, type Project, type Reference, type Selection,
+  type Candidate, type Edit, type Emotion, type ExpressionScope, type Named, type Project, type Reference, type Selection, type Slot,
 } from "../shared/project.js";
 
 const originalEmotionPresets = [
@@ -583,6 +583,18 @@ export class Library {
           for (const [, slot] of slotsForCharacter(project, action.characterId)) {
             const newest = slot.candidates[0];
             if (!slot.approvedId && newest) slot.approvedId = newest.id;
+          }
+          break;
+        }
+        case "approveCandidates": {
+          const owners = new Map<string, Slot>();
+          for (const slot of Object.values(project.slots)) {
+            for (const candidate of slot.candidates) owners.set(candidate.id, slot);
+          }
+          for (const candidateId of action.candidateIds) {
+            const slot = owners.get(candidateId);
+            if (!slot) throw new Error("This candidate is no longer available.");
+            slot.approvedId = candidateId;
           }
           break;
         }

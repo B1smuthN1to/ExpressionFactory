@@ -71,7 +71,8 @@ export type Edit =
   | { kind: "settings"; settings: Settings }
   | { kind: "override"; selection: Selection; prompt: string }
   | { kind: "approve"; selection: Selection; candidateId: string | null }
-  | { kind: "approveAllCandidates"; characterId: string };
+  | { kind: "approveAllCandidates"; characterId: string }
+  | { kind: "approveCandidates"; candidateIds: string[] };
 
 export type ExpressionEdit = Extract<Edit, { kind: "addEmotion" | "assignEmotion" }>;
 

@@ -50,3 +50,10 @@ export function bulkUpscaleTargets(project: Project, character: Character, outfi
     return anlas === null ? [] : [{ selection, source, anlas }];
   });
 }
+
+/** Candidates a bulk upscale run saved: each 2× result of one of the run's source images. */
+export function upscaleResults(project: Project, sourceIds: ReadonlySet<string>) {
+  return Object.values(project.slots).flatMap((slot) => slot.candidates
+    .filter((candidate) => candidate.upscaledFrom && sourceIds.has(candidate.upscaledFrom))
+    .map((candidate) => candidate.id));
+}

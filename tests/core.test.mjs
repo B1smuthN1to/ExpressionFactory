@@ -8,7 +8,7 @@ import { Library } from "../dist/main/library.js";
 import { makeArchive } from "../dist/main/archives.js";
 import { buildRecipe, DEFAULT_SETTINGS, emptyCharacterSlots, slotKey, spriteName } from "../dist/shared/project.js";
 import { MODELS, modelSpec } from "../dist/shared/models.js";
-import { bulkUpscaleTargets, estimateGenerationAnlas, upscaleAnlas } from "../dist/shared/anlas.js";
+import { bulkUpscaleTargets, estimateGenerationAnlas, upscaleAnlas, upscaleResults } from "../dist/shared/anlas.js";
 import { fetchOpusAllowance, firstPng, generationBody, referenceFrame, upscaleImage } from "../dist/main/novelai.js";
 
 const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAACklEQVR4nGNgAAIAAAUAAXpeqz8AAAAASUVORK5CYII=", "base64");
@@ -490,6 +490,45 @@ test("bulk upscaling uses one preferred original per selected slot and skips sav
   assert.equal(bulkUpscaleTargets(library.get(project.id), character).length, 3);
   candidate(baseline, "21", { width: 1664, height: 2432, upscaledFrom: approved });
   assert.deepEqual(plan(), [[latest, 2]]);
+});
+
+test("the upscales a bulk run saved can be approved together", async (t) => {
+  const { library, project, mira, jun, select } = await fixture(t);
+  const baseline = select(mira);
+  const second = { ...baseline, emotionId: project.emotions[1].id };
+  const third = { ...baseline, emotionId: project.emotions[2].id };
+  function candidate(selection, suffix, extra = {}) {
+    const image = { id: "00000000-0000-0000-0000-0000000000" + suffix,
+      createdAt: "", width: 832, height: 1216, hasAlpha: true, recipe: null, ...extra };
+    library.addCandidate(project.id, selection, image);
+    return image.id;
+  }
+  const approved = candidate(baseline, "30");
+  library.edit(project.id, { kind: "approve", selection: baseline, candidateId: approved });
+  const original = candidate(second, "31");
+  const earlier = candidate(third, "32");
+  candidate(third, "33", { upscaledFrom: earlier });
+  const junOriginal = candidate(select(jun), "34");
+  candidate(select(jun), "35", { upscaledFrom: junOriginal });
+
+  const sources = new Set(bulkUpscaleTargets(library.get(project.id), mira).map(({ source }) => source.id));
+  assert.deepEqual([...sources].sort(), [approved, original].sort());
+  const firstUpscale = candidate(baseline, "36", { upscaledFrom: approved });
+  const secondUpscale = candidate(second, "37", { upscaledFrom: original });
+  const results = upscaleResults(library.get(project.id), sources);
+  assert.deepEqual(results.sort(), [firstUpscale, secondUpscale].sort());
+  assert.deepEqual(upscaleResults(library.get(project.id), new Set()), []);
+
+  const saved = library.edit(project.id, { kind: "approveCandidates", candidateIds: results });
+  assert.equal(saved.slots[slotKey(baseline)].approvedId, firstUpscale);
+  assert.equal(saved.slots[slotKey(second)].approvedId, secondUpscale);
+  assert.equal(saved.slots[slotKey(third)].approvedId, undefined);
+  assert.equal(saved.slots[slotKey(select(jun))].approvedId, undefined);
+
+  assert.throws(() => library.edit(project.id, { kind: "approveCandidates", candidateIds: ["00000000-0000-0000-0000-000000000033", "missing"] }),
+    /no longer available/);
+  assert.equal(library.get(project.id).slots[slotKey(third)].approvedId, undefined);
+  assert.equal(library.get(project.id).slots[slotKey(baseline)].approvedId, firstUpscale);
 });
 
 test("upscale sends the PNG to NovelAI's dedicated endpoint and reads its ZIP", async (t) => {
