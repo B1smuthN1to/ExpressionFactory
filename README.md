@@ -4,6 +4,19 @@ A local desktop workspace for creating expression sprites with NovelAI Diffusion
 
 ![Expression Factory showing a project's expression grid, inspector and candidate history](demo1.png)
 
+## macOS (M-series) notice
+
+> [!NOTE]
+> The released macOS builds are unsigned. On an M-series Mac, a downloaded build reports **"Expression Factory" is damaged and can't be opened**. The app is intact — Gatekeeper rejects it because it carries no Developer ID signature.
+>
+> Drag the app to `/Applications`, then clear the quarantine flag once:
+>
+> ```sh
+> xattr -dr com.apple.quarantine "/Applications/Expression Factory.app"
+> ```
+>
+> Open the app normally afterwards. If you keep it somewhere other than `/Applications`, point the command at that path.
+
 ## Run it
 
 Use Node.js 24.12 or newer.
