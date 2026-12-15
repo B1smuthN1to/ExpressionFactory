@@ -46,6 +46,14 @@ export interface Slot {
   candidates: Candidate[];
   approvedId?: string;
 }
+/** One approved candidate with the archive filename an export gives it. */
+export interface ApprovedSprite {
+  character: Character;
+  outfit: Outfit;
+  emotion: Emotion;
+  candidate: Candidate;
+  filename: string;
+}
 export interface Project {
   id: string;
   name: string;
@@ -89,6 +97,8 @@ export interface BulkProgress {
   error?: string;
 }
 export interface BulkUpdate { progress: BulkProgress; project?: Project }
+/** Entries an export has written so far, with the archive bytes on disk. */
+export interface ExportProgress { completed: number; total: number; bytes: number }
 
 export interface OpusUsage {
   remainingPercent: number;
@@ -125,6 +135,8 @@ export interface DesktopAPI {
   connect(token: string): Promise<"saved" | "session">;
   forgetToken(): Promise<void>;
   exportPack(projectId: string, mode: ExportMode, characterId?: string, outfitId?: string): Promise<string | null>;
+  onExportUpdate(listener: (progress: ExportProgress) => void): () => void;
+  cancelExport(): Promise<void>;
   downloadCandidate(projectId: string, selection: Selection, candidateId: string): Promise<string>;
   openLibrary(): Promise<void>;
 }
@@ -260,7 +272,7 @@ export function buildRecipe(project: Project, selection: Selection, seed?: numbe
   };
 }
 
-export function approvedSprites(project: Project, characterId?: string, outfitId?: string) {
+export function approvedSprites(project: Project, characterId?: string, outfitId?: string): ApprovedSprite[] {
   return project.characters.filter((character) => !characterId || character.id === characterId).flatMap((character) =>
     character.outfits.filter((outfit) => !outfitId || outfit.id === outfitId).flatMap((outfit) => emotionsForOutfit(project, outfit.id).flatMap((emotion) => {
       const slot = project.slots[slotKey({ characterId: character.id, outfitId: outfit.id, emotionId: emotion.id })];

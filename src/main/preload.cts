@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer } from "electron";
-import type { BulkUpdate, DesktopAPI } from "../shared/project.js";
+import type { BulkUpdate, DesktopAPI, ExportProgress } from "../shared/project.js";
 
 const invoke = <K extends keyof DesktopAPI>(name: K, ...args: Parameters<DesktopAPI[K]>): ReturnType<DesktopAPI[K]> =>
   ipcRenderer.invoke("ef:" + name, ...args) as ReturnType<DesktopAPI[K]>;
@@ -29,6 +29,12 @@ const bridge: DesktopAPI = {
   connect: (token) => invoke("connect", token),
   forgetToken: () => invoke("forgetToken"),
   exportPack: (id, mode, characterId, outfitId) => invoke("exportPack", id, mode, characterId, outfitId),
+  onExportUpdate: (listener) => {
+    const receive = (_event: Electron.IpcRendererEvent, progress: ExportProgress) => listener(progress);
+    ipcRenderer.on("ef:exportUpdate", receive);
+    return () => { ipcRenderer.off("ef:exportUpdate", receive); };
+  },
+  cancelExport: () => invoke("cancelExport"),
   downloadCandidate: (id, selection, candidateId) => invoke("downloadCandidate", id, selection, candidateId),
   openLibrary: () => invoke("openLibrary"),
 };

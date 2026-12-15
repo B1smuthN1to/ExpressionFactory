@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { strFromU8, strToU8, unzipSync, zipSync } from "fflate";
 import { Library } from "../dist/main/library.js";
-import { makeArchive } from "../dist/main/archives.js";
+import { writeArchive } from "../dist/main/archives.js";
 import { buildRecipe, DEFAULT_SETTINGS, emptyCharacterSlots, slotKey, spriteName } from "../dist/shared/project.js";
 import { MODELS, modelSpec } from "../dist/shared/models.js";
 import { bulkUpscaleTargets, estimateGenerationAnlas, upscaleAnlas, upscaleResults } from "../dist/shared/anlas.js";
@@ -24,6 +24,14 @@ async function fixture(t) {
   const neutral = project.emotions[0];
   const select = (character) => ({ characterId: character.id, outfitId: character.outfits[0].id, emotionId: neutral.id });
   return { library, project, mira, jun, select };
+}
+
+async function exported(t, project, mode, read, options) {
+  const directory = await mkdtemp(join(tmpdir(), "expression-factory-export-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const path = join(directory, "pack.zip");
+  await writeArchive(path, project, mode, read, options);
+  return unzipSync(new Uint8Array(await readFile(path)));
 }
 
 test("the 29 default expressions use Pulchra's labels and allow custom names", async (t) => {
@@ -70,9 +78,9 @@ test("previously saved single-outfit expressions keep their scope through genera
   library.edit(project.id, { kind: "approveAllCandidates", characterId: mira.id });
   const saved = library.get(project.id);
   assert.equal(saved.emotions.find((item) => item.id === scoped.id).outfitId, academy.id);
-  const archive = unzipSync(await makeArchive(saved, "portable", async () => png));
+  const archive = await exported(t, saved, "portable", async () => png);
   assert.deepEqual(Object.keys(archive), ["mira_vale-uniform-salute.png"]);
-  await assert.rejects(makeArchive(saved, "group", async () => png, mira.id, undefined, mira.outfits[0].id), /Approve at least one sprite/);
+  await assert.rejects(exported(t, saved, "group", async () => png, { characterId: mira.id, outfitId: mira.outfits[0].id }), /Approve at least one sprite/);
 });
 
 test("one expression can share a prompt across selected outfits and export their own sprites", async (t) => {
@@ -102,7 +110,7 @@ test("one expression can share a prompt across selected outfits and export their
   assert.equal(library.get(project.id).slots[slotKey(targets[1])].approvedId, undefined);
   const approved = library.edit(project.id, { kind: "approveAllCandidates", characterId: mira.id });
   const loaded = [];
-  const archive = unzipSync(await makeArchive(approved, "portable", async (id) => { loaded.push(id); return png; }));
+  const archive = await exported(t, approved, "portable", async (id) => { loaded.push(id); return png; });
   assert.deepEqual(Object.keys(archive), ["mira_vale-academy-wave.png", "mira_vale-festival-wave.png"]);
   assert.deepEqual(loaded, ids);
 });
@@ -289,7 +297,7 @@ test("merging edited duplicates shares the chosen prompt and moves all sprite as
   assert.equal(merged.slots[slotKey(otherOutfit)], undefined);
   assert.match(buildRecipe(merged, moved).prompt, /waving, grin/);
   assert.ok(recipes.every((candidate) => library.hasAsset(candidate.id, "sprite")));
-  const archive = unzipSync(await makeArchive(merged, "portable", async () => png));
+  const archive = await exported(t, merged, "portable", async () => png);
   assert.deepEqual(Object.keys(archive), ["mira_vale-default-wave.png", "mira_vale-academy-wave.png"]);
 });
 
@@ -754,10 +762,10 @@ test("approval survives rerolls and exports only approved PNGs with Lumiverse ma
   assert.equal(updated.slots[slotKey(select(mira))].approvedId, approved.id);
   const loaded = [];
   const read = async (id) => { loaded.push(id); return png; };
-  const portable = unzipSync(await makeArchive(updated, "portable", read));
+  const portable = await exported(t, updated, "portable", read);
   assert.deepEqual(Object.keys(portable), ["mira_vale-default-neutral.png", "jun_park-default-neutral.png"]);
   assert.deepEqual(loaded, [approved.id, other.id]);
-  const group = unzipSync(await makeArchive(updated, "group", read, jun.id));
+  const group = await exported(t, updated, "group", read, { characterId: jun.id });
   assert.deepEqual(Object.keys(group), ["jun_park-default-neutral.png"]);
   const base = zipSync({
     "card.json": strToU8(JSON.stringify({ spec: "chara_card_v3", spec_version: "3.0", data: { name: "Glass Harbor" } })),
@@ -765,7 +773,11 @@ test("approval survives rerolls and exports only approved PNGs with Lumiverse ma
     "lumiverse_modules.json": strToU8(JSON.stringify({ version: 1, alternate_fields: [{ id: "old" }],
       expression_groups: { groups: { Narrator: { neutral: "assets/icon/portrait.png" } } } })),
   });
-  const charx = unzipSync(await makeArchive(updated, "charx", read, undefined, base));
+  const baseDirectory = await mkdtemp(join(tmpdir(), "expression-factory-base-"));
+  t.after(() => rm(baseDirectory, { recursive: true, force: true }));
+  const basePath = join(baseDirectory, "base.charx");
+  await writeFile(basePath, base);
+  const charx = await exported(t, updated, "charx", read, { basePath });
   const modules = JSON.parse(strFromU8(charx["lumiverse_modules.json"]));
   assert.deepEqual(modules.alternate_fields, [{ id: "old" }]);
   assert.deepEqual(modules.expression_groups.groups, {
@@ -774,6 +786,78 @@ test("approval survives rerolls and exports only approved PNGs with Lumiverse ma
     "Jun Park": { "default-neutral": "assets/expression-factory/jun_park-default-neutral.png" },
   });
   assert.ok(charx["card.json"] && charx["assets/icon/portrait.png"]);
+});
+
+test("a sprite that fails to load leaves no export file behind", async (t) => {
+  const { library, project, mira, select } = await fixture(t);
+  const candidate = { id: "00000000-0000-0000-0000-000000000070", createdAt: "", width: 1, height: 1, hasAlpha: true, recipe: null };
+  library.addCandidate(project.id, select(mira), candidate);
+  const approved = library.edit(project.id, { kind: "approve", selection: select(mira), candidateId: candidate.id });
+  const directory = await mkdtemp(join(tmpdir(), "expression-factory-export-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const path = join(directory, "pack.zip");
+  await assert.rejects(writeArchive(path, approved, "portable", async () => { throw new Error("sprite unreadable"); }), /sprite unreadable/);
+  assert.deepEqual(await readdir(directory), []);
+});
+
+test("an updated CHARX copies untouched entries verbatim and replaces a sprite path in place", async (t) => {
+  const { library, project, mira, select } = await fixture(t);
+  const candidate = { id: "00000000-0000-0000-0000-000000000080", createdAt: "", width: 1, height: 1, hasAlpha: true, recipe: null };
+  library.addCandidate(project.id, select(mira), candidate);
+  const approved = library.edit(project.id, { kind: "approve", selection: select(mira), candidateId: candidate.id });
+  const sprite = Buffer.concat([png, Buffer.alloc(4096, 1)]);
+  const story = strToU8("story ".repeat(20_000));
+  const base = zipSync({
+    "card.json": strToU8(JSON.stringify({ spec: "chara_card_v3", spec_version: "3.0", data: { name: "Glass Harbor" } })),
+    "assets/expression-factory/mira_vale-default-neutral.png": png,
+    "assets/story.txt": story,
+    "lumiverse_modules.json": strToU8(JSON.stringify({ version: 1 })),
+  });
+  const baseDirectory = await mkdtemp(join(tmpdir(), "expression-factory-base-"));
+  t.after(() => rm(baseDirectory, { recursive: true, force: true }));
+  const basePath = join(baseDirectory, "base.charx");
+  await writeFile(basePath, base);
+  const charx = await exported(t, approved, "charx", async () => sprite, { basePath });
+  assert.deepEqual(Object.keys(charx), [
+    "card.json", "assets/expression-factory/mira_vale-default-neutral.png", "assets/story.txt", "lumiverse_modules.json",
+  ]);
+  assert.deepEqual(Buffer.from(charx["assets/expression-factory/mira_vale-default-neutral.png"]), sprite);
+  assert.deepEqual(Buffer.from(charx["assets/story.txt"]), Buffer.from(story));
+});
+
+test("a base CHARX with an unsafe archive path is rejected", async (t) => {
+  const { library, project, mira, select } = await fixture(t);
+  const candidate = { id: "00000000-0000-0000-0000-000000000082", createdAt: "", width: 1, height: 1, hasAlpha: true, recipe: null };
+  library.addCandidate(project.id, select(mira), candidate);
+  const approved = library.edit(project.id, { kind: "approve", selection: select(mira), candidateId: candidate.id });
+  const baseDirectory = await mkdtemp(join(tmpdir(), "expression-factory-base-"));
+  t.after(() => rm(baseDirectory, { recursive: true, force: true }));
+  const basePath = join(baseDirectory, "base.charx");
+  await writeFile(basePath, zipSync({
+    "card.json": strToU8(JSON.stringify({ spec: "chara_card_v3", spec_version: "3.0", data: { name: "Glass Harbor" } })),
+    "../escape.png": png,
+  }));
+  await assert.rejects(exported(t, approved, "charx", async () => png, { basePath }), /invalid archive path/);
+});
+
+test("export progress counts every entry and a cancelled export leaves no file behind", async (t) => {
+  const { library, project, mira, select } = await fixture(t);
+  const candidate = { id: "00000000-0000-0000-0000-000000000081", createdAt: "", width: 1, height: 1, hasAlpha: true, recipe: null };
+  library.addCandidate(project.id, select(mira), candidate);
+  const approved = library.edit(project.id, { kind: "approve", selection: select(mira), candidateId: candidate.id });
+  const directory = await mkdtemp(join(tmpdir(), "expression-factory-export-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const updates = [];
+  await writeArchive(join(directory, "pack.zip"), approved, "portable", async () => png, { onProgress: (progress) => updates.push(progress) });
+  assert.equal(updates.length, 1);
+  assert.deepEqual({ ...updates[0], bytes: 0 }, { completed: 1, total: 1, bytes: 0 });
+  assert.ok(updates[0].bytes > png.length);
+
+  const controller = new AbortController();
+  controller.abort();
+  await assert.rejects(writeArchive(join(directory, "cancelled.zip"), approved, "portable", async () => png,
+    { signal: controller.signal }), /Export cancelled/);
+  assert.deepEqual(await readdir(directory), ["pack.zip"]);
 });
 
 test("bulk approval picks the newest candidate only in slots awaiting approval for the selected character", async (t) => {
@@ -803,7 +887,7 @@ test("bulk approval picks the newest candidate only in slots awaiting approval f
   assert.deepEqual(library.edit(project.id, action), updated);
 
   const loaded = [];
-  const archive = unzipSync(await makeArchive(updated, "portable", async (id) => { loaded.push(id); return png; }));
+  const archive = await exported(t, updated, "portable", async (id) => { loaded.push(id); return png; });
   assert.deepEqual(Object.keys(archive), ["mira_vale-default-neutral.png", "mira_vale-academy-neutral.png"]);
   assert.deepEqual(loaded, [approved, newest]);
 });
@@ -841,7 +925,7 @@ test("deleting candidates removes their asset files and clears only their own ap
   assert.deepEqual(emptied.slots[slotKey(selection)], { override: "gentle smile", candidates: [] });
   await library.purgeDeletedSprites(approved);
   await assert.rejects(readFile(library.assetPath(approved)), { code: "ENOENT" });
-  await assert.rejects(makeArchive(emptied, "portable", async () => png), /Approve at least one sprite/);
+  await assert.rejects(exported(t, emptied, "portable", async () => png), /Approve at least one sprite/);
 });
 
 test("bulk candidate deletion clears the selected outfits and can still clear every outfit", async (t) => {
@@ -892,7 +976,7 @@ test("bulk candidate deletion clears the selected outfits and can still clear ev
     await assert.rejects(readFile(library.assetPath(id)), { code: "ENOENT" });
     await assert.rejects(readFile(library.assetPath(id, true)), { code: "ENOENT" });
   }
-  const scopedArchive = unzipSync(await makeArchive(scoped, "portable", (id) => readFile(library.assetPath(id))));
+  const scopedArchive = await exported(t, scoped, "portable", (id) => readFile(library.assetPath(id)));
   assert.deepEqual(Object.keys(scopedArchive), ["mira_vale-festival-neutral.png", "jun_park-default-neutral.png"]);
 
   const cleared = library.clearCandidates(project.id, mira.id, []);
@@ -902,7 +986,7 @@ test("bulk candidate deletion clears the selected outfits and can still clear ev
   assert.equal(library.hasAsset(untouched), false);
   await assert.rejects(readFile(library.assetPath(untouched)), { code: "ENOENT" });
   assert.equal(library.hasAsset(referenceId, "reference"), true);
-  const archive = unzipSync(await makeArchive(cleared, "portable", (id) => readFile(library.assetPath(id))));
+  const archive = await exported(t, cleared, "portable", (id) => readFile(library.assetPath(id)));
   assert.deepEqual(Object.keys(archive), ["jun_park-default-neutral.png"]);
 });
 
@@ -926,6 +1010,6 @@ test("deleting a default expression removes its slots across the cast and keeps 
     await assert.rejects(readFile(library.assetPath(id)), { code: "ENOENT" });
     await assert.rejects(readFile(library.assetPath(id, true)), { code: "ENOENT" });
   }
-  const archive = unzipSync(await makeArchive(updated, "portable", (id) => readFile(library.assetPath(id))));
+  const archive = await exported(t, updated, "portable", (id) => readFile(library.assetPath(id)));
   assert.deepEqual(Object.keys(archive), ["jun_park-default-admiration.png"]);
 });

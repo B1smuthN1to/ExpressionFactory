@@ -5,13 +5,13 @@ import { basename, dirname, extname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { Library } from "./library.js";
 import { checkToken, fetchOpusAllowance, generateImage, isPng, referenceFrame, upscaleImage, type ReferenceFrame } from "./novelai.js";
-import { ARCHIVE_LIMIT, makeArchive } from "./archives.js";
+import { writeArchive } from "./archives.js";
 import { bulkUpscaleTargets, UPSCALE_FACTOR, upscaleAnlas } from "../shared/anlas.js";
 import { referencesForModel } from "../shared/models.js";
 import {
   buildRecipe, emptyCharacterSlots, findSelection, requireCharacterOutfits, slugify, spriteName,
   type BulkAction, type BulkProgress, type BulkUpdate, type Candidate, type Character, type DesktopAPI,
-  type Project, type Recipe, type Selection,
+  type ExportProgress, type Project, type Recipe, type Selection,
 } from "../shared/project.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -25,6 +25,7 @@ let tokenStatus: Awaited<ReturnType<DesktopAPI["load"]>>["token"] = "missing";
 let activeImageRequest: AbortController | null = null;
 let importingSprite = false;
 let bulkProgress: BulkProgress | null = null;
+let exportController: AbortController | null = null;
 
 protocol.registerSchemesAsPrivileged([{ scheme: "ef-asset", privileges: { standard: true, secure: true } }]);
 
@@ -213,6 +214,10 @@ function publishBulk(progress: BulkProgress, project?: Project) {
     const update: BulkUpdate = { progress, project };
     window.webContents.send("ef:bulkUpdate", update);
   }
+}
+
+function publishExport(progress: ExportProgress) {
+  if (window && !window.webContents.isDestroyed()) window.webContents.send("ef:exportUpdate", progress);
 }
 
 function updateBulk(change: Partial<BulkProgress>, project?: Project) {
@@ -410,10 +415,19 @@ function registerHandlers() {
     });
     if (choice.canceled || !choice.filePath) return null;
     if (basePath && basePath === choice.filePath) throw new Error("Choose a new file for the updated CHARX.");
-    const base = basePath ? await readLimited(basePath, ARCHIVE_LIMIT) : undefined;
-    const archive = await makeArchive(project, mode, (id) => readFile(library.assetPath(id)), characterId, base, outfitId);
-    await atomicWrite(choice.filePath, archive);
+    const controller = new AbortController();
+    exportController = controller;
+    try {
+      await writeArchive(choice.filePath, project, mode, (id) => readFile(library.assetPath(id)), {
+        characterId, outfitId, basePath: basePath ?? undefined, signal: controller.signal, onProgress: publishExport,
+      });
+    } finally {
+      exportController = null;
+    }
     return basename(choice.filePath);
+  });
+  bind("cancelExport", async () => {
+    exportController?.abort();
   });
   bind("downloadCandidate", async (projectId, selection, candidateId) => {
     const { character, outfit, emotion, slot } = findSelection(library.get(projectId), selection);

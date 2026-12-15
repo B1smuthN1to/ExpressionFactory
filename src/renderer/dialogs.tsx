@@ -3,7 +3,7 @@ import { MODELS, SAMPLERS, SIZES, effectiveSettings, modelSpec, type Settings } 
 import {
   approvedSprites, characterForOutfits, expressionForOutfits, expressionOutfitIds,
   expressionsNamed, projectWideExpression, slotKey, slotsForCharacter, slotsForEmotion,
-  type Character, type DesktopAPI, type Emotion, type ExpressionEdit, type ExpressionScope, type ExportMode,
+  type Character, type DesktopAPI, type Emotion, type ExpressionEdit, type ExpressionScope, type ExportMode, type ExportProgress,
   type OpusAllowance, type Outfit, type Project,
 } from "../shared/project.js";
 
@@ -451,6 +451,8 @@ export function ExportDialog({ api, project, characterId, close, notice }: {
   const [outfit, setOutfit] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [progress, setProgress] = useState<ExportProgress | null>(null);
+  useEffect(() => api.onExportUpdate(setProgress), [api]);
   const groupOutfits = project.characters.find((character) => character.id === group)?.outfits ?? [];
   const sprites = mode === "group" ? approvedSprites(project, group, outfit || undefined) : approvedSprites(project);
   const description = {
@@ -463,6 +465,7 @@ export function ExportDialog({ api, project, characterId, close, notice }: {
       event.preventDefault();
       setBusy(true);
       setError("");
+      setProgress(null);
       try {
         const file = await api.exportPack(project.id, mode, group, outfit || undefined);
         if (file) { notice("Exported " + file); close(); }
@@ -487,8 +490,14 @@ export function ExportDialog({ api, project, characterId, close, notice }: {
         {sprites.slice(0, 6).map(({ filename }) => <code key={filename}>{filename}</code>)}
         {sprites.length > 6 && <span className="muted">+{sprites.length - 6} more</span>}
       </div>
+      {busy && progress && <p className="muted" role="status">
+        {progress.completed} of {progress.total} entries · {(progress.bytes / 1024 / 1024).toFixed(1)} MB written
+      </p>}
       {error && <p role="alert" className="form-error">{error}</p>}
-      <div className="dialog-actions"><button type="button" onClick={close} disabled={busy}>Cancel</button>
+      <div className="dialog-actions">
+        {busy
+          ? <button type="button" onClick={() => void api.cancelExport()}>Stop export</button>
+          : <button type="button" onClick={close}>Cancel</button>}
         <button className="primary" disabled={!sprites.length || busy}>{busy ? "Exporting…" : mode === "charx" ? "Choose card…" : "Save ZIP…"}</button>
       </div>
     </form>
