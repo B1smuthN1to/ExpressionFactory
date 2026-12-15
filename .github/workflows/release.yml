@@ -74,7 +74,7 @@ jobs:
       matrix:
         include:
           - target: mac
-            os: macos-latest
+            os: macos-26
           - target: win
             os: windows-latest
           - target: linux
