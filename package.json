@@ -1,7 +1,7 @@
 {
   "name": "expression-factory",
   "productName": "Expression Factory",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "private": true,
   "description": "A desktop workspace for creating Lumiverse expression packs with NovelAI.",
   "author": "Prolix <me@prolix.live>",
