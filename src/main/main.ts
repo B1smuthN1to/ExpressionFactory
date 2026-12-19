@@ -7,7 +7,7 @@ import { Library } from "./library.js";
 import { checkToken, fetchOpusAllowance, generateImage, isPng, referenceFrame, upscaleImage, type ReferenceFrame } from "./novelai.js";
 import { writeArchive } from "./archives.js";
 import { bulkUpscaleTargets, UPSCALE_FACTOR, upscaleAnlas } from "../shared/anlas.js";
-import { referencesForModel } from "../shared/models.js";
+import { modelSpec, referencesForModel, type ModelId } from "../shared/models.js";
 import {
   buildRecipe, emptyCharacterSlots, findSelection, requireCharacterOutfits, slugify, spriteName,
   type BulkAction, type BulkProgress, type BulkUpdate, type Candidate, type Character, type DesktopAPI,
@@ -161,8 +161,14 @@ function runImageRequest<T>(action: (credential: string, signal: AbortSignal) =>
   return action(credential, controller.signal).finally(() => { activeImageRequest = null; });
 }
 
-function requireIdentity(character: Character) {
-  if (!character.prompt && !character.reference) throw new Error("Add an identity prompt or Character Reference first.");
+function requireIdentity(character: Character, model: ModelId) {
+  if (!character.prompt && !character.references.length) {
+    throw new Error("Add an identity prompt or Character Reference first.");
+  }
+  const spec = modelSpec(model);
+  if (!character.prompt && !spec.references) {
+    throw new Error(spec.label + " ignores Precise References. Add an identity prompt or switch models.");
+  }
 }
 
 /** V4.5 wants an opaque image on one of its three canvases, so fit it and letterbox with black. */
@@ -360,13 +366,13 @@ function registerHandlers() {
   bind("generate", (projectId, selection, seed) => runImageRequest(async (credential, signal) => {
     const project = library.get(projectId);
     const { character } = findSelection(project, selection);
-    requireIdentity(character);
+    requireIdentity(character, project.settings.model);
     return generateCandidate(projectId, selection, buildRecipe(project, selection, seed), credential, signal);
   }));
   bind("generateBulk", async (projectId, characterId, outfitIds = []) => {
     const project = library.get(projectId);
     const character = bulkCharacter(project, characterId, outfitIds);
-    requireIdentity(character);
+    requireIdentity(character, project.settings.model);
     const targets = emptyCharacterSlots(project, character, outfitIds).map((selection) => {
       const recipe = buildRecipe(project, selection);
       return { selection, save: (credential: string, signal: AbortSignal) => generateCandidate(projectId, selection, recipe, credential, signal) };

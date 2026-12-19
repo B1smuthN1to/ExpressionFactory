@@ -12,6 +12,13 @@ export type Panel = typeof PANELS[number];
 
 type Update = (edit: Edit) => Promise<Project>;
 
+async function pickReference(api: DesktopAPI, file?: File) {
+  if (file && file.size > 28 * 1024 * 1024) throw new Error("Choose a reference under 28 MB.");
+  return file
+    ? api.dropReference(new Uint8Array(await file.arrayBuffer()), file.name)
+    : api.attachReference();
+}
+
 export function ReferenceField({ api, label, reference, onChange, model, character = false }: {
   api: DesktopAPI; label: string; reference: Reference | null; onChange: (ref: Reference | null) => void;
   model: Settings["model"]; character?: boolean;
@@ -19,14 +26,13 @@ export function ReferenceField({ api, label, reference, onChange, model, charact
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const spec = modelSpec(model);
+  const caps = spec.references;
+  const maxStrength = caps?.maxStrength ?? 5;
   async function choose(file?: File) {
     setBusy(true);
     setError("");
     try {
-      if (file && file.size > 28 * 1024 * 1024) throw new Error("Choose a reference under 28 MB.");
-      const selected = file
-        ? await api.dropReference(new Uint8Array(await file.arrayBuffer()), file.name)
-        : await api.attachReference();
+      const selected = await pickReference(api, file);
       if (selected) onChange(selected);
     } catch (error) { setError(messageFor(error)); }
     finally { setBusy(false); }
@@ -42,11 +48,11 @@ export function ReferenceField({ api, label, reference, onChange, model, charact
       <img src={assetURL(reference.assetId, true)} alt="" />
       <span title={reference.name}>{reference.name}</span>
     </div>}
-    {reference && <label>Strength <input type="number" min={0} max={spec.references.maxStrength} step={0.1} value={reference.strength}
+    {reference && <label>Strength <input type="number" min={0} max={maxStrength} step={0.1} value={reference.strength}
       onChange={(event) => onChange({ ...reference, strength: Number(event.target.value) })} /></label>}
-    {reference && reference.strength > spec.references.maxStrength && <p className="muted">
-      {spec.label} caps strength at {spec.references.maxStrength}.</p>}
-    {reference && character && spec.references.preferSameOutfit && <label className="checkbox"><input type="checkbox" checked={!!reference.preferSameOutfit}
+    {reference && caps && reference.strength > caps.maxStrength && <p className="muted">
+      {spec.label} caps strength at {caps.maxStrength}.</p>}
+    {reference && character && caps?.preferSameOutfit && <label className="checkbox"><input type="checkbox" checked={!!reference.preferSameOutfit}
       onChange={(event) => onChange({ ...reference, preferSameOutfit: event.target.checked })} /> Prefer same outfit</label>}
     <div className="button-row">
       <button type="button" disabled={busy} onClick={() => void choose()}>
@@ -55,12 +61,77 @@ export function ReferenceField({ api, label, reference, onChange, model, charact
       {reference && <button type="button" className="quiet" onClick={() => onChange(null)}>Remove</button>}
     </div>
     {!reference && <p className="muted">Or drop a PNG or JPEG here</p>}
+    {!caps && <p className="muted">{spec.label} ignores Precise References. This applies to the other models.</p>}
+    {error && <p role="alert" className="form-error">{error}</p>}
+  </div>;
+}
+
+export function ReferenceListField({ api, label, references, onChange, model, character = false }: {
+  api: DesktopAPI; label: string; references: Reference[]; onChange: (refs: Reference[]) => void;
+  model: Settings["model"]; character?: boolean;
+}) {
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const spec = modelSpec(model);
+  const caps = spec.references;
+  const maxStrength = caps?.maxStrength ?? 5;
+  async function choose(files?: File[]) {
+    setBusy(true);
+    setError("");
+    try {
+      const added: Reference[] = [];
+      if (files?.length) {
+        for (const file of files) {
+          const selected = await pickReference(api, file);
+          if (selected) added.push(selected);
+        }
+      } else {
+        const selected = await pickReference(api);
+        if (selected) added.push(selected);
+      }
+      if (added.length) onChange([...references, ...added]);
+    } catch (error) { setError(messageFor(error)); }
+    finally { setBusy(false); }
+  }
+  function updateAt(index: number, patch: Partial<Reference>) {
+    onChange(references.map((item, i) => i === index ? { ...item, ...patch } : item));
+  }
+  return <div className="ref-field" onDragOver={(event) => {
+    if (event.dataTransfer.types.includes("Files")) event.preventDefault();
+  }} onDrop={(event) => {
+    event.preventDefault();
+    const files = Array.from(event.dataTransfer.files);
+    if (!busy && files.length) void choose(files);
+  }}>
+    <b>{label}</b>
+    {references.map((reference, index) => <div className="ref-item" key={reference.assetId + "-" + index}>
+      <div className="ref-row">
+        <img src={assetURL(reference.assetId, true)} alt="" />
+        <span title={reference.name}>{reference.name}</span>
+      </div>
+      <label>Strength <input type="number" min={0} max={maxStrength} step={0.1} value={reference.strength}
+        onChange={(event) => updateAt(index, { strength: Number(event.target.value) })} /></label>
+      {caps && reference.strength > caps.maxStrength && <p className="muted">
+        {spec.label} caps strength at {caps.maxStrength}.</p>}
+      {character && caps?.preferSameOutfit && <label className="checkbox"><input type="checkbox" checked={!!reference.preferSameOutfit}
+        onChange={(event) => updateAt(index, { preferSameOutfit: event.target.checked })} /> Prefer same outfit</label>}
+      <div className="button-row">
+        <button type="button" className="quiet" onClick={() => onChange(references.filter((_, i) => i !== index))}>Remove</button>
+      </div>
+    </div>)}
+    <div className="button-row">
+      <button type="button" disabled={busy} onClick={() => void choose()}>
+        {references.length ? "Add image…" : "Choose image…"}
+      </button>
+    </div>
+    {!references.length && <p className="muted">Or drop PNG or JPEG files here</p>}
+    {!caps && <p className="muted">{spec.label} ignores Precise References. These apply to the other models.</p>}
     {error && <p role="alert" className="form-error">{error}</p>}
   </div>;
 }
 
 export function IdentityForm({ item, panel, update, api, characterId, model, expressionScope, deleteAction, mergeAction }: {
-  item: Named & { prompt: string; negative?: string; reference?: Reference | null }; panel: "Character" | "Outfit" | "Emotion";
+  item: Named & { prompt: string; negative?: string; references?: Reference[] }; panel: "Character" | "Outfit" | "Emotion";
   update: Update; api: DesktopAPI; characterId: string; model: Settings["model"];
   expressionScope?: string;
   deleteAction?: { label: string; run: () => void; disabled: boolean };
@@ -70,23 +141,23 @@ export function IdentityForm({ item, panel, update, api, characterId, model, exp
   const [slug, setSlug] = useState(item.slug);
   const [prompt, setPrompt] = useState(item.prompt);
   const [negative, setNegative] = useState(item.negative ?? "");
-  const [reference, setReference] = useState(item.reference ?? null);
+  const [references, setReferences] = useState<Reference[]>(item.references ?? []);
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
   const kind = panel === "Character" ? "character" : panel === "Outfit" ? "outfit" : "emotion";
   const spec = modelSpec(model);
   const changed = name !== item.name || slug !== item.slug || prompt !== item.prompt ||
     negative !== (item.negative ?? "") ||
-    JSON.stringify(reference) !== JSON.stringify(item.reference ?? null);
+    JSON.stringify(references) !== JSON.stringify(item.references ?? []);
   return <form className="form-stack" onSubmit={async (event) => {
     event.preventDefault();
     setError("");
     try {
       const fields = { id: item.id, name, slug, prompt, negative };
       const saved: Project = kind === "character"
-        ? await update({ kind, ...fields, reference })
+        ? await update({ kind, ...fields, references })
         : kind === "outfit"
-          ? await update({ kind, ...fields, characterId, reference })
+          ? await update({ kind, ...fields, characterId, references })
           : await update({ kind, ...fields });
       const character = saved.characters.find((entry) => entry.id === characterId);
       const outfit = character?.outfits.find((entry) => entry.id === item.id);
@@ -97,7 +168,7 @@ export function IdentityForm({ item, panel, update, api, characterId, model, exp
         setSlug(updated.slug);
         setPrompt(updated.prompt);
         setNegative(updated.negative ?? "");
-        setReference((kind === "character" ? character?.reference : kind === "outfit" ? outfit?.reference : null) ?? null);
+        setReferences((kind === "character" ? character?.references : kind === "outfit" ? outfit?.references : []) ?? []);
       }
       setNotice("Saved");
     } catch (error) { setError(messageFor(error)); }
@@ -117,11 +188,12 @@ export function IdentityForm({ item, panel, update, api, characterId, model, exp
         onChange={(event) => setNegative(event.target.value)} />
     </label>
     {spec.fixedNegative && <p className="muted" id="negative-prompt-model">{spec.label} uses a fixed preset. This field applies to the other models.</p>}
-    {panel === "Character" && <ReferenceField api={api} label="Character Reference" reference={reference}
-      onChange={setReference} model={model} character />}
-    {panel === "Outfit" && (spec.references.outfit
-      ? <ReferenceField api={api} label="Outfit Reference" reference={reference} onChange={setReference} model={model} />
-      : <p className="muted">{spec.label} has no Outfit Reference. The outfit prompt still applies.</p>)}
+    {panel === "Character" && <ReferenceListField api={api} label="Character References" references={references}
+      onChange={setReferences} model={model} character />}
+    {panel === "Outfit" && (spec.references?.outfit
+      ? <ReferenceListField api={api} label="Outfit References" references={references} onChange={setReferences} model={model} />
+      : <p className="muted">{spec.references ? spec.label + " has no Outfit Reference." : spec.label + " ignores Precise References."}
+        {references.length ? " " + references.length + " saved for V5." : ""} The outfit prompt still applies.</p>)}
     {error && <p className="form-error" role="alert">{error}</p>}
     <div className="button-row"><button className="primary" disabled={!changed}>Save {panel.toLowerCase()}</button>
       {!changed && <span className="muted" role="status">{notice}</span>}</div>
@@ -207,15 +279,16 @@ export function SpriteInspector({ project, selection, candidate, update, generat
   const v5Exhausted = spec.metered && allowance?.opus === true && allowance.v5Available === false;
   const generationNote = [
     cost.usesAllowance ? "Uses Opus allowance" : cost.eligibilityUnknown ? "Paid rate before any allowance" : "",
-    cost.references ? cost.references + " from Precise References" : "",
+    cost.references ? cost.references + " from Precise References"
+      : !spec.references && recipe.references.length ? spec.label + " ignores Precise References" : "",
     v5Exhausted ? "V5 usage limit reached · V4.5 stays free on Opus" : "",
   ].filter(Boolean).join(" · ");
   return <div className="sprite-inspector form-stack">
     <div><h3>{emotion.name}</h3><p className="muted">{character.name} / {outfit.name}</p>
       <p className="muted">{spec.label} · {width} × {height}</p></div>
     <div className="recipe-notes">
-      <div><b>Identity</b><p>{character.prompt || (character.reference ? "Reference image" : "Add an identity prompt or reference")}</p></div>
-      <div><b>Outfit</b><p>{outfit.prompt || (outfit.reference ? "Reference image" : "Default appearance")}</p></div>
+      <div><b>Identity</b><p>{character.prompt || (character.references.length === 1 ? "Reference image" : character.references.length ? character.references.length + " reference images" : "Add an identity prompt or reference")}</p></div>
+      <div><b>Outfit</b><p>{outfit.prompt || (outfit.references.length === 1 ? "Reference image" : outfit.references.length ? outfit.references.length + " reference images" : "Default appearance")}</p></div>
       <div><b>Expression</b><p>{slot?.override || emotion.prompt || "No expression prompt"}</p></div>
     </div>
     <details><summary>Resolved recipe</summary>

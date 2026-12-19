@@ -16,8 +16,8 @@ export interface Reference {
 }
 
 export interface Named { id: string; name: string; slug: string }
-export interface Outfit extends Named { prompt: string; negative?: string; reference: Reference | null }
-export interface Character extends Named { prompt: string; negative?: string; reference: Reference | null; outfits: Outfit[] }
+export interface Outfit extends Named { prompt: string; negative?: string; references: Reference[] }
+export interface Character extends Named { prompt: string; negative?: string; references: Reference[]; outfits: Outfit[] }
 export interface ExpressionOutfits {
   outfitIds?: string[];
   outfitId?: string; // Scope saved by the single-outfit picker.
@@ -69,9 +69,9 @@ export interface Project {
 export type Edit =
   | { kind: "pack"; name: string; style: string; negative: string; styleReference: Reference | null }
   | { kind: "addCharacter"; name: string }
-  | { kind: "character"; id: string; name: string; slug: string; prompt: string; negative?: string; reference: Reference | null }
+  | { kind: "character"; id: string; name: string; slug: string; prompt: string; negative?: string; references: Reference[] }
   | { kind: "addOutfit"; characterId: string; name: string }
-  | { kind: "outfit"; characterId: string; id: string; name: string; slug: string; prompt: string; negative?: string; reference: Reference | null }
+  | { kind: "outfit"; characterId: string; id: string; name: string; slug: string; prompt: string; negative?: string; references: Reference[] }
   | { kind: "addEmotion"; name: string; scope: ExpressionScope }
   | { kind: "assignEmotion"; emotionId: string; scope: ExpressionScope }
   | { kind: "emotion"; id: string; name: string; slug: string; prompt: string; negative?: string }
@@ -256,11 +256,14 @@ export function buildRecipe(project: Project, selection: Selection, seed?: numbe
   const settings = effectiveSettings(project.settings);
   if (seed !== undefined) settings.seed = seed;
   const references: Recipe["references"] = [];
-  if (character.reference) {
-    references.push({ ...character.reference, type: "character", preferSameOutfit:
-      !!character.reference.preferSameOutfit && !outfit.prompt.trim() && !outfit.reference });
+  const preferSameOutfit = !outfit.prompt.trim() && !outfit.references.length;
+  for (const reference of character.references) {
+    references.push({ ...reference, type: "character",
+      preferSameOutfit: !!reference.preferSameOutfit && preferSameOutfit });
   }
-  if (outfit.reference) references.push({ ...outfit.reference, type: "outfit" });
+  for (const reference of outfit.references) {
+    references.push({ ...reference, type: "outfit" });
+  }
   if (project.styleReference) references.push({ ...project.styleReference, type: "style" });
   const spec = modelSpec(settings.model);
   const prompt = joinPromptParts(["solo", character.prompt, outfit.prompt, slot?.override.trim() || emotion.prompt,

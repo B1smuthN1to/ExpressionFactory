@@ -397,19 +397,25 @@ test("estimated Anlas follows the model's pricing, Opus allowance and sent refer
   assert.equal(estimateGenerationAnlas({ ...recipe, settings: { ...recipe.settings, size: "512x768" } }, paid).total, 12);
   assert.equal(estimateGenerationAnlas({ ...recipe, settings: { ...recipe.settings, steps: 23 } }, paid).total, 26);
   assert.equal(estimateGenerationAnlas({ ...recipe, settings: { ...recipe.settings, steps: 29 } }, opus).total, 30);
+  // Medium effort does not support Precise Reference, so saved references add 0 Anlas.
   const medium = { ...recipe, settings: { ...recipe.settings, model: "nai-diffusion-5-full-medium", steps: 50 },
-    references: [{ type: "character" }, { type: "outfit" }] };
-  assert.equal(estimateGenerationAnlas(medium, paid).total, 25);
+    references: [{ type: "character" }, { type: "character" }, { type: "outfit" }] };
+  assert.equal(estimateGenerationAnlas(medium, paid).total, 15);
   assert.deepEqual(estimateGenerationAnlas(medium, opus), {
+    total: 0, references: 0, usesAllowance: true, eligibilityUnknown: false,
+  });
+  const v5Multi = { ...recipe, settings: { ...recipe.settings, model: "nai-diffusion-5-full" },
+    references: [{ type: "character" }, { type: "character" }, { type: "outfit" }, { type: "outfit" }] };
+  assert.deepEqual(estimateGenerationAnlas(v5Multi, opus), {
+    total: 20, references: 20, usesAllowance: true, eligibilityUnknown: false,
+  });
+  // V4.5 is unmetered, so an exhausted V5 meter leaves it free on Opus, and it sends all character refs while dropping outfit refs.
+  const v45 = { ...recipe, settings: { ...recipe.settings, model: "nai-diffusion-4-5-full" },
+    references: [{ type: "character" }, { type: "character" }, { type: "outfit" }] };
+  assert.deepEqual(estimateGenerationAnlas(v45, exhausted), {
     total: 10, references: 10, usesAllowance: true, eligibilityUnknown: false,
   });
-  // V4.5 is unmetered, so an exhausted V5 meter leaves it free on Opus, and it only sends the references it supports.
-  const v45 = { ...recipe, settings: { ...recipe.settings, model: "nai-diffusion-4-5-full" },
-    references: [{ type: "character" }, { type: "outfit" }] };
-  assert.deepEqual(estimateGenerationAnlas(v45, exhausted), {
-    total: 5, references: 5, usesAllowance: true, eligibilityUnknown: false,
-  });
-  assert.equal(estimateGenerationAnlas(v45, paid).total, 25);
+  assert.equal(estimateGenerationAnlas(v45, paid).total, 30);
   assert.equal(upscaleAnlas({ width: 832, height: 1216 }), 1);
   assert.equal(upscaleAnlas({ width: 1024, height: 1536 }), 2);
   assert.equal(upscaleAnlas({ width: 1664, height: 2432 }), null);
@@ -632,33 +638,39 @@ test("every starter expression requests a full-body sprite, transparent only whe
   assert.doesNotMatch(buildRecipe(opaque, select(mira)).prompt, /transparent background/);
 });
 
-test("V4.5 drops alpha and outfit references, clamps strength and pads references onto a fixed canvas", async (t) => {
+test("V4.5 drops alpha and outfit references, keeps multiple character references, clamps strength and pads onto a fixed canvas", async (t) => {
   const { library, project, mira, select } = await fixture(t);
   const selection = select(mira);
   const characterReference = "00000000-0000-0000-0000-000000000003";
+  const characterReference2 = "00000000-0000-0000-0000-000000000005";
   const outfitReference = "00000000-0000-0000-0000-000000000004";
   library.addReference(characterReference);
+  library.addReference(characterReference2);
   library.addReference(outfitReference);
   library.edit(project.id, { kind: "character", id: mira.id, name: mira.name, slug: mira.slug, prompt: "copper hair",
-    reference: { assetId: characterReference, name: "identity.png", strength: 3, preferSameOutfit: true } });
-  const v5 = generationBody(buildRecipe(library.get(project.id), selection), ["character"]);
-  assert.deepEqual(v5.parameters.director_reference_descriptions.map((ref) => ref.caption.base_caption), ["character_mainoutfit"]);
-  assert.deepEqual(v5.parameters.director_reference_strength_values, [3]);
+    references: [
+      { assetId: characterReference, name: "front.png", strength: 3, preferSameOutfit: true },
+      { assetId: characterReference2, name: "side.png", strength: 0.7, preferSameOutfit: false },
+    ] });
+  const v5 = generationBody(buildRecipe(library.get(project.id), selection), ["front", "side"]);
+  assert.deepEqual(v5.parameters.director_reference_descriptions.map((ref) => ref.caption.base_caption), ["character_mainoutfit", "character"]);
+  assert.deepEqual(v5.parameters.director_reference_strength_values, [3, 0.7]);
 
   library.edit(project.id, { kind: "outfit", id: selection.outfitId, characterId: mira.id, name: "Default",
-    slug: "default", prompt: "academy blazer", reference: { assetId: outfitReference, name: "blazer.png", strength: 1.5 } });
+    slug: "default", prompt: "academy blazer", references: [{ assetId: outfitReference, name: "blazer.png", strength: 1.5 }] });
   const saved = library.get(project.id);
   const configured = library.edit(project.id, { kind: "settings", settings: { ...saved.settings, model: "nai-diffusion-4-5-full" } });
   const recipe = buildRecipe(configured, selection);
   assert.doesNotMatch(recipe.prompt, /transparent background/);
-  const body = generationBody(recipe, ["character"]);
+  const body = generationBody(recipe, ["front", "side"]);
   assert.equal(body.model, "nai-diffusion-4-5-full");
   assert.equal(body.parameters.params_version, 4);
   assert.equal(body.parameters.straight_alpha, undefined);
-  assert.deepEqual(body.parameters.director_reference_descriptions.map((ref) => ref.caption.base_caption), ["character"]);
-  assert.deepEqual(body.parameters.director_reference_strength_values, [1]);
-  assert.deepEqual(body.parameters.director_reference_secondary_strength_values, [0]);
-  assert.throws(() => generationBody(recipe, ["character", "outfit"]), /could not be loaded/);
+  assert.deepEqual(body.parameters.director_reference_images, ["front", "side"]);
+  assert.deepEqual(body.parameters.director_reference_descriptions.map((ref) => ref.caption.base_caption), ["character", "character"]);
+  assert.deepEqual(body.parameters.director_reference_strength_values, [1, 0.7]);
+  assert.deepEqual(body.parameters.director_reference_secondary_strength_values, [0, 0]);
+  assert.throws(() => generationBody(recipe, ["front", "side", "outfit"]), /could not be loaded/);
 
   assert.deepEqual(referenceFrame("nai-diffusion-4-5-full", 832, 1216),
     { kind: "pad", width: 1024, height: 1536, fit: { x: 0, y: 19, width: 1024, height: 1497 } });
@@ -711,24 +723,49 @@ test("the upgrade replaces the original framing preset once and preserves custom
   finally { reopened.db.close(); }
 });
 
-test("V5 recipe inherits outfit and expression, uses matching reference arrays and Medium settings", async (t) => {
+test("V5 recipe sends multiple character and outfit references while Medium strips all references", async (t) => {
   const { library, project, mira, select } = await fixture(t);
   const selection = select(mira);
   const characterReference = "00000000-0000-0000-0000-000000000001";
+  const characterReference2 = "00000000-0000-0000-0000-000000000006";
   const outfitReference = "00000000-0000-0000-0000-000000000002";
-  library.addReference(characterReference);
-  library.addReference(outfitReference);
+  const outfitReference2 = "00000000-0000-0000-0000-000000000007";
+  for (const id of [characterReference, characterReference2, outfitReference, outfitReference2]) library.addReference(id);
   library.edit(project.id, { kind: "character", id: mira.id, name: mira.name, slug: mira.slug, prompt: "copper hair",
-    reference: { assetId: characterReference, name: "identity.png", strength: 1, preferSameOutfit: true } });
-  const baseline = generationBody(buildRecipe(library.get(project.id), selection), ["character"]);
-  assert.equal(baseline.parameters.director_reference_descriptions[0].caption.base_caption, "character_mainoutfit");
+    references: [
+      { assetId: characterReference, name: "front.png", strength: 1, preferSameOutfit: true },
+      { assetId: characterReference2, name: "back.png", strength: 2.2, preferSameOutfit: true },
+    ] });
+  const baseline = generationBody(buildRecipe(library.get(project.id), selection), ["front", "back"]);
+  assert.deepEqual(baseline.parameters.director_reference_descriptions.map((ref) => ref.caption.base_caption),
+    ["character_mainoutfit", "character_mainoutfit"]);
+
+  // Adding outfit references without an outfit prompt still clears preferSameOutfit on every character reference.
   library.edit(project.id, { kind: "outfit", id: selection.outfitId, characterId: mira.id, name: "Default",
-    slug: "default", prompt: "academy blazer", reference: { assetId: outfitReference, name: "blazer.png", strength: 1.5 } });
+    slug: "default", prompt: "", references: [
+      { assetId: outfitReference, name: "blazer.png", strength: 1.5 },
+      { assetId: outfitReference2, name: "shoes.png", strength: 0.8 },
+    ] });
+  const v5Full = library.edit(project.id, { kind: "settings", settings: { ...project.settings,
+    model: "nai-diffusion-5-full", seed: 61 } });
+  const fullResult = generationBody(buildRecipe(v5Full, selection), ["front", "back", "blazer", "shoes"]);
+  assert.deepEqual(fullResult.parameters.director_reference_images, ["front", "back", "blazer", "shoes"]);
+  assert.deepEqual(fullResult.parameters.director_reference_strength_values, [1, 2.2, 1.5, 0.8]);
+  assert.deepEqual(fullResult.parameters.director_reference_secondary_strength_values, [0, 0, 0, 0]);
+  assert.deepEqual(fullResult.parameters.director_reference_information_extracted, [1, 1, 1, 1]);
+  assert.deepEqual(fullResult.parameters.director_reference_descriptions.map((ref) => ref.caption.base_caption),
+    ["character", "character", "costume", "costume"]);
+
+  library.edit(project.id, { kind: "outfit", id: selection.outfitId, characterId: mira.id, name: "Default",
+    slug: "default", prompt: "academy blazer", references: [
+      { assetId: outfitReference, name: "blazer.png", strength: 1.5 },
+      { assetId: outfitReference2, name: "shoes.png", strength: 0.8 },
+    ] });
   library.edit(project.id, { kind: "override", selection, prompt: "furrowed brows" });
   library.edit(project.id, { kind: "settings", settings: { ...project.settings,
     model: "nai-diffusion-5-full-medium", steps: 40, sampler: "k_euler", seed: 61 } });
   const recipe = buildRecipe(library.get(project.id), selection);
-  const result = generationBody(recipe, ["character", "outfit"]);
+  const result = generationBody(recipe, []);
   assert.match(result.input, /copper hair, academy blazer, furrowed brows/);
   assert.match(result.input, /transparent background/);
   assert.equal(result.parameters.v4_prompt.caption.base_caption, result.input);
@@ -736,14 +773,52 @@ test("V5 recipe inherits outfit and expression, uses matching reference arrays a
   assert.equal(result.parameters.sampler, "k_euler_ancestral");
   assert.equal(result.parameters.seed, 61);
   assert.equal(result.parameters.n_samples, 1);
-  assert.deepEqual(result.parameters.director_reference_strength_values, [1, 1.5]);
-  assert.deepEqual(result.parameters.director_reference_descriptions.map((ref) => ref.caption.base_caption), ["character", "costume"]);
+  assert.equal(result.parameters.director_reference_images, undefined);
+  assert.equal(result.parameters.director_reference_descriptions, undefined);
+  assert.equal(result.parameters.director_reference_strength_values, undefined);
+  assert.equal(result.parameters.director_reference_secondary_strength_values, undefined);
+  assert.equal(result.parameters.director_reference_information_extracted, undefined);
+  assert.throws(() => generationBody(recipe, ["front"]), /could not be loaded/);
   assert.deepEqual(referenceFrame("nai-diffusion-5-curated", 832, 1216),
     { kind: "crop", width: 832, height: 1216, crop: { x: 0, y: 0, width: 832, height: 1216 } });
   assert.deepEqual(referenceFrame("nai-diffusion-5-curated", 1, 1536),
     { kind: "crop", width: 256, height: 4096, crop: { x: 0, y: 760, width: 1, height: 16 } });
   assert.deepEqual(Buffer.from(firstPng(zipSync({ "image_0.png": png }))), png);
   assert.throws(() => firstPng(zipSync({ "one.png": png, "two.png": png })), /unexpected/);
+});
+
+test("the reference migration converts single character and outfit references to arrays", async (t) => {
+  const { library, project, mira, jun } = await fixture(t);
+  const charRef = { assetId: "00000000-0000-0000-0000-0000000000a1", name: "mira.png", strength: 1.5, preferSameOutfit: true };
+  const outfitRef = { assetId: "00000000-0000-0000-0000-0000000000a2", name: "uniform.png", strength: 0.9 };
+  const legacy = structuredClone(project);
+  delete legacy.characters[0].references;
+  legacy.characters[0].reference = charRef;
+  delete legacy.characters[0].outfits[0].references;
+  legacy.characters[0].outfits[0].reference = outfitRef;
+  delete legacy.characters[1].references;
+  legacy.characters[1].reference = null;
+  delete legacy.characters[1].outfits[0].references;
+  legacy.characters[1].outfits[0].reference = null;
+  library.db.prepare("UPDATE projects SET document = ? WHERE id = ?").run(JSON.stringify(legacy), project.id);
+  library.db.exec("PRAGMA user_version = 5");
+
+  const reopened = new Library(library.directory);
+  try {
+    assert.equal(reopened.db.prepare("PRAGMA user_version").get().user_version, 6);
+    const migrated = reopened.get(project.id);
+    const [miraMigrated, junMigrated] = migrated.characters;
+    assert.deepEqual(miraMigrated.references, [charRef]);
+    assert.equal("reference" in miraMigrated, false);
+    assert.deepEqual(miraMigrated.outfits[0].references, [outfitRef]);
+    assert.equal("reference" in miraMigrated.outfits[0], false);
+    assert.deepEqual(junMigrated.references, []);
+    assert.equal("reference" in junMigrated, false);
+    assert.deepEqual(junMigrated.outfits[0].references, []);
+    assert.equal("reference" in junMigrated.outfits[0], false);
+    assert.equal(miraMigrated.id, mira.id);
+    assert.equal(junMigrated.id, jun.id);
+  } finally { reopened.db.close(); }
 });
 
 test("negative prompts combine for the selected slot and keep Medium’s preset", async (t) => {
@@ -755,7 +830,7 @@ test("negative prompts combine for the selected slot and keep Medium’s preset"
   library.edit(project.id, { kind: "addOutfit", characterId: mira.id, name: "Academy" });
   const configured = library.get(project.id);
   const academy = configured.characters[0].outfits[1];
-  const characterEdit = { kind: "character", id: mira.id, name: mira.name, slug: mira.slug, prompt: "copper hair", reference: null };
+  const characterEdit = { kind: "character", id: mira.id, name: mira.name, slug: mira.slug, prompt: "copper hair", references: [] };
   library.edit(project.id, { ...characterEdit, negative: "  black hair, " });
   library.edit(project.id, { ...characterEdit, name: "Mira", prompt: "short copper hair" });
   library.edit(project.id, { kind: "outfit", characterId: mira.id, ...academy, negative: ", leather jacket" });
@@ -966,7 +1041,7 @@ test("bulk candidate deletion clears the selected outfits and can still clear ev
   const referenceId = "00000000-0000-0000-0000-000000000090";
   library.addReference(referenceId);
   library.edit(project.id, { kind: "character", id: mira.id, name: mira.name, slug: mira.slug, prompt: "copper hair",
-    reference: { assetId: referenceId, name: "reference.png", strength: 1 } });
+    references: [{ assetId: referenceId, name: "reference.png", strength: 1 }] });
   library.edit(project.id, { kind: "addOutfit", characterId: mira.id, name: "Academy" });
   const configured = library.edit(project.id, { kind: "addOutfit", characterId: mira.id, name: "Festival" });
   const baseline = select(mira);

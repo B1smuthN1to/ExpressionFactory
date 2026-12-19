@@ -544,11 +544,16 @@ export function App() {
   }
 
   function openBulk(action: BulkAction) {
-    if (!character) return;
-    if (action === "generate" && !character.prompt && !character.reference) {
-      setPanel("Character");
-      setError("Add an identity prompt or Character Reference first.");
-      return;
+    if (!character || !project) return;
+    if (action === "generate" && !character.prompt) {
+      const spec = modelSpec(project.settings.model);
+      if (!character.references.length || !spec.references) {
+        setPanel("Character");
+        setError(character.references.length
+          ? spec.label + " ignores Precise References. Add an identity prompt or switch models."
+          : "Add an identity prompt or Character Reference first.");
+        return;
+      }
     }
     setError("");
     setModal(token === "missing" ? "connection" : action === "generate" ? "bulkGenerate" : "bulkUpscale");
@@ -643,7 +648,7 @@ export function App() {
             {project.characters.map((item) => {
               const count = approvedSprites(project, item.id).length;
               const total = item.id === character?.id ? slots.length : characterSlots(project, item).length;
-              const avatar = item.reference ? assetURL(item.reference.assetId, true) : null;
+              const avatar = item.references[0] ? assetURL(item.references[0].assetId, true) : null;
               return <button type="button" className="cast-item" aria-pressed={character?.id === item.id}
                 onClick={() => chooseCharacter(item.id)} key={item.id}>
                 <span className="avatar">{avatar ? <img alt="" src={avatar} /> : item.name.slice(0, 1).toUpperCase()}</span>

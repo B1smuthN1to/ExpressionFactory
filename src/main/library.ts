@@ -231,6 +231,26 @@ function consolidateUnusedExpressionCopies(project: Project) {
   return project.emotions.length < previousCount;
 }
 
+function migrateReferenceField(entity: { references?: Reference[]; reference?: Reference | null }) {
+  if (Array.isArray(entity.references) && !("reference" in entity)) return false;
+  if (!Array.isArray(entity.references)) {
+    entity.references = entity.reference ? [entity.reference] : [];
+  }
+  delete entity.reference;
+  return true;
+}
+
+function migrateCharacterAndOutfitReferences(project: Project) {
+  let changed = false;
+  for (const character of project.characters) {
+    if (migrateReferenceField(character)) changed = true;
+    for (const outfit of character.outfits) {
+      if (migrateReferenceField(outfit)) changed = true;
+    }
+  }
+  return changed;
+}
+
 function addNamed(value: string, peers: Named[]): Named {
   const name = cleanName(value);
   const id = randomUUID();
@@ -281,27 +301,31 @@ export class Library {
     this.db.exec("BEGIN IMMEDIATE");
     try {
       const version = this.db.prepare("PRAGMA user_version").get()?.user_version;
-      if (typeof version === "number" && version >= 0 && version < 5) {
+      if (typeof version === "number" && version >= 0 && version < 6) {
         const update = this.db.prepare("UPDATE projects SET document = ? WHERE id = ?");
         for (const project of this.list()) {
-          if (version === 0 && project.style === originalStylePrompt) project.style = DEFAULT_STYLE_PROMPT;
-          if (version < 2) addDefaultExpressions(project);
+          let changed = false;
+          if (version < 5) {
+            if (version === 0 && project.style === originalStylePrompt) project.style = DEFAULT_STYLE_PROMPT;
+            if (version < 2) addDefaultExpressions(project);
 
-          let changed = version < 2;
-          if (version < 4) {
-            for (const [slug, name, prompt, version3Prompt, version2Prompt] of emotionPresets) {
-              const previousPrompt = version === 3 ? version3Prompt : version2Prompt;
-              const emotion = project.emotions.find((item) => item.slug === slug && item.name === name
-                && item.prompt === previousPrompt && !expressionOutfitIds(item).length);
-              if (!emotion) continue;
-              emotion.prompt = prompt;
-              changed = true;
+            changed = version < 2;
+            if (version < 4) {
+              for (const [slug, name, prompt, version3Prompt, version2Prompt] of emotionPresets) {
+                const previousPrompt = version === 3 ? version3Prompt : version2Prompt;
+                const emotion = project.emotions.find((item) => item.slug === slug && item.name === name
+                  && item.prompt === previousPrompt && !expressionOutfitIds(item).length);
+                if (!emotion) continue;
+                emotion.prompt = prompt;
+                changed = true;
+              }
             }
+            if (consolidateUnusedExpressionCopies(project)) changed = true;
           }
-          const consolidated = consolidateUnusedExpressionCopies(project);
-          if (changed || consolidated) update.run(JSON.stringify(project), project.id);
+          if (migrateCharacterAndOutfitReferences(project)) changed = true;
+          if (changed) update.run(JSON.stringify(project), project.id);
         }
-        this.db.exec("PRAGMA user_version = 5");
+        this.db.exec("PRAGMA user_version = 6");
       }
       this.db.exec("COMMIT");
     } catch (error) {
@@ -438,6 +462,15 @@ export class Library {
       preferSameOutfit: input.preferSameOutfit === true };
   }
 
+  private references(input: Reference[]): Reference[] {
+    if (!Array.isArray(input)) throw new Error("Choose valid reference images.");
+    return input.map((item) => {
+      const validated = this.reference(item);
+      if (!validated) throw new Error("Choose valid reference images.");
+      return validated;
+    });
+  }
+
   edit(id: string, action: Edit) {
     return this.update(id, (project) => {
       switch (action.kind) {
@@ -449,8 +482,8 @@ export class Library {
           break;
         case "addCharacter": {
           const character = addNamed(action.name, project.characters);
-          project.characters.push({ ...character, prompt: "", reference: null,
-            outfits: [{ ...addNamed("Default", []), prompt: "", reference: null }] });
+          project.characters.push({ ...character, prompt: "", references: [],
+            outfits: [{ ...addNamed("Default", []), prompt: "", references: [] }] });
           break;
         }
         case "character": {
@@ -458,12 +491,12 @@ export class Library {
           editNamed(character, project.characters, action.name, action.slug);
           character.prompt = cleanText(action.prompt);
           if (action.negative !== undefined) character.negative = cleanText(action.negative);
-          character.reference = this.reference(action.reference);
+          character.references = this.references(action.references);
           break;
         }
         case "addOutfit": {
           const { outfits } = findNamed(project.characters, action.characterId);
-          outfits.push({ ...addNamed(action.name, outfits), prompt: "", reference: null });
+          outfits.push({ ...addNamed(action.name, outfits), prompt: "", references: [] });
           break;
         }
         case "outfit": {
@@ -472,7 +505,7 @@ export class Library {
           editNamed(outfit, outfits, action.name, action.slug);
           outfit.prompt = cleanText(action.prompt);
           if (action.negative !== undefined) outfit.negative = cleanText(action.negative);
-          outfit.reference = this.reference(action.reference);
+          outfit.references = this.references(action.references);
           break;
         }
         case "addEmotion": {

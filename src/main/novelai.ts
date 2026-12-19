@@ -1,6 +1,6 @@
 import { randomBytes, randomInt } from "node:crypto";
 import { unzipSync } from "fflate";
-import { dimensionsForSize, effectiveSettings, modelSpec, referencesForModel, type ModelId, type ModelSpec } from "../shared/models.js";
+import { dimensionsForSize, effectiveSettings, modelSpec, referencesForModel, type ModelId, type ModelReferences } from "../shared/models.js";
 import type { OpusAllowance, Recipe } from "../shared/project.js";
 
 const origin = "https://image.novelai.net";
@@ -59,15 +59,16 @@ export function resolveSeed(seed: number | null) {
   return seed;
 }
 
-function referenceCaption(spec: ModelSpec, reference: Recipe["references"][number]) {
+function referenceCaption(caps: ModelReferences, reference: Recipe["references"][number]) {
   if (reference.type === "outfit") return "costume";
   if (reference.type === "style") return "style";
-  return reference.preferSameOutfit && spec.references.preferSameOutfit ? "character_mainoutfit" : "character";
+  return reference.preferSameOutfit && caps.preferSameOutfit ? "character_mainoutfit" : "character";
 }
 
 export function generationBody(recipe: Recipe, referenceImages: string[]) {
   const settings = effectiveSettings(recipe.settings);
   const spec = modelSpec(settings.model);
+  const referenceSpec = spec.references;
   const references = referencesForModel(settings.model, recipe.references);
   if (references.length !== referenceImages.length) throw new Error("A reference image could not be loaded.");
   const seed = resolveSeed(settings.seed);
@@ -96,15 +97,15 @@ export function generationBody(recipe: Recipe, referenceImages: string[]) {
     deliberate_euler_ancestral_bug: false,
     v4_prompt: { caption: { base_caption: prompt, char_captions: [] }, use_coords: false, use_order: true },
     v4_negative_prompt: { caption: { base_caption: negative, char_captions: [] }, legacy_uc: false },
-    ...(references.length ? {
+    ...(references.length && referenceSpec ? {
       director_reference_images: referenceImages,
       director_reference_descriptions: references.map((reference) => ({
-        caption: { base_caption: referenceCaption(spec, reference), char_captions: [] },
+        caption: { base_caption: referenceCaption(referenceSpec, reference), char_captions: [] },
         legacy_uc: false,
       })),
       director_reference_information_extracted: references.map(() => 1),
       director_reference_strength_values: references.map((reference) => reference.strength),
-      director_reference_secondary_strength_values: references.map(() => spec.references.secondaryStrength),
+      director_reference_secondary_strength_values: references.map(() => referenceSpec.secondaryStrength),
     } : {}),
   };
   return { model: settings.model, input: prompt, action: "generate", parameters };
