@@ -57,3 +57,17 @@ export function upscaleResults(project: Project, sourceIds: ReadonlySet<string>)
     .filter((candidate) => candidate.upscaledFrom && sourceIds.has(candidate.upscaledFrom))
     .map((candidate) => candidate.id));
 }
+
+/** Offered upscale candidates that still exist in the project and are not yet approved. */
+export function pendingUpscaleIds(project: Project, candidateIds: readonly string[]) {
+  if (!candidateIds.length) return [];
+  const wanted = new Set(candidateIds);
+  const pending: string[] = [];
+  for (const slot of Object.values(project.slots)) {
+    for (const candidate of slot.candidates) {
+      if (wanted.delete(candidate.id) && candidate.id !== slot.approvedId) pending.push(candidate.id);
+      if (!wanted.size) return pending;
+    }
+  }
+  return pending;
+}

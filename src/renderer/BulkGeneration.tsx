@@ -61,12 +61,13 @@ export function BulkDialog({ project, character, action, close, start }: {
   </Modal>;
 }
 
-export function ApproveUpscalesDialog({ characterName, count, close, approve }: {
-  characterName: string; count: number; close: () => void; approve: () => Promise<void>;
+export function ApproveUpscalesDialog({ characterName, count, savedCount, close, approve }: {
+  characterName: string; count: number; savedCount?: number; close: () => void; approve: () => Promise<void>;
 }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const candidates = count === 1 ? "candidate" : "candidates";
+  const remaining = savedCount !== undefined && count < savedCount;
   return <Modal title="Approve upscaled candidates?" close={() => { if (!busy) close(); }}>
     <form className="form-stack" onSubmit={async (event) => {
       event.preventDefault();
@@ -76,7 +77,10 @@ export function ApproveUpscalesDialog({ characterName, count, close, approve }: 
       try { await approve(); close(); }
       catch (error) { setError(messageFor(error)); setBusy(false); }
     }}>
-      <p className="muted">Bulk upscale saved {count} new 2× {candidates} for <strong>{characterName}</strong>.
+      <p className="muted">{remaining
+        ? <>{count} of {savedCount} 2× {candidates} from bulk upscale for <strong>{characterName}</strong>
+          {" "}{count === 1 ? "is" : "are"} still waiting for approval.</>
+        : <>Bulk upscale saved {count} new 2× {candidates} for <strong>{characterName}</strong>.</>}
         {" "}Approve {count === 1 ? "it" : "them all"} for export? Each upscale becomes the export sprite for its
         {" "}expression, replacing any earlier approval.</p>
       {error && <p role="alert" className="form-error">{error}</p>}
@@ -88,8 +92,9 @@ export function ApproveUpscalesDialog({ characterName, count, close, approve }: 
   </Modal>;
 }
 
-export function BulkStatus({ progress, stop, dismiss }: {
+export function BulkStatus({ progress, stop, dismiss, upscaleApproval }: {
   progress: BulkProgress; stop: () => void; dismiss: () => void;
+  upscaleApproval?: { count: number; review: () => void };
 }) {
   const { action, characterName, projectName, completed, total, current, phase, error } = progress;
   const running = phase === "running" || phase === "stopping";
@@ -112,6 +117,11 @@ export function BulkStatus({ progress, stop, dismiss }: {
     </div>
     {running ? <button type="button" onClick={stop} disabled={phase === "stopping"}>
       {phase === "stopping" ? "Stopping after current…" : "Stop after current"}
-    </button> : <button type="button" className="quiet" onClick={dismiss} aria-label="Dismiss bulk progress">Dismiss</button>}
+    </button> : <div className="button-row bulk-status-actions">
+      {upscaleApproval && <button type="button" className="secondary-highlight" onClick={upscaleApproval.review}>
+        Approve {upscaleApproval.count} {upscaleApproval.count === 1 ? "upscale" : "upscales"}…
+      </button>}
+      <button type="button" className="quiet" onClick={dismiss} aria-label="Dismiss bulk progress">Dismiss</button>
+    </div>}
   </section>;
 }

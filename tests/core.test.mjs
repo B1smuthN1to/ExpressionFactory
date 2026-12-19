@@ -8,7 +8,7 @@ import { Library } from "../dist/main/library.js";
 import { writeArchive } from "../dist/main/archives.js";
 import { buildRecipe, DEFAULT_SETTINGS, emptyCharacterSlots, slotKey, spriteName } from "../dist/shared/project.js";
 import { MODELS, modelSpec } from "../dist/shared/models.js";
-import { bulkUpscaleTargets, estimateGenerationAnlas, upscaleAnlas, upscaleResults } from "../dist/shared/anlas.js";
+import { bulkUpscaleTargets, estimateGenerationAnlas, pendingUpscaleIds, upscaleAnlas, upscaleResults } from "../dist/shared/anlas.js";
 import { fetchOpusAllowance, firstPng, generationBody, referenceFrame, upscaleImage } from "../dist/main/novelai.js";
 
 const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAACklEQVR4nGNgAAIAAAUAAXpeqz8AAAAASUVORK5CYII=", "base64");
@@ -537,6 +537,39 @@ test("the upscales a bulk run saved can be approved together", async (t) => {
     /no longer available/);
   assert.equal(library.get(project.id).slots[slotKey(third)].approvedId, undefined);
   assert.equal(library.get(project.id).slots[slotKey(baseline)].approvedId, firstUpscale);
+});
+
+test("pending upscale offers drop approved and deleted candidates while keeping remaining ones", async (t) => {
+  const { library, project, mira, select } = await fixture(t);
+  const first = select(mira);
+  const second = { ...first, emotionId: project.emotions[1].id };
+  const third = { ...first, emotionId: project.emotions[2].id };
+  function candidate(selection, suffix, extra = {}) {
+    const image = { id: "00000000-0000-0000-0000-0000000000" + suffix,
+      createdAt: "", width: 832, height: 1216, hasAlpha: true, recipe: null, ...extra };
+    library.addCandidate(project.id, selection, image);
+    return image.id;
+  }
+  const firstSource = candidate(first, "40");
+  const secondSource = candidate(second, "41");
+  const thirdSource = candidate(third, "42");
+  const firstUpscale = candidate(first, "43", { upscaledFrom: firstSource });
+  const secondUpscale = candidate(second, "44", { upscaledFrom: secondSource });
+  const thirdUpscale = candidate(third, "45", { upscaledFrom: thirdSource });
+  const offered = [firstUpscale, secondUpscale, thirdUpscale];
+
+  assert.deepEqual(pendingUpscaleIds(library.get(project.id), []).sort(), []);
+  assert.deepEqual(pendingUpscaleIds(library.get(project.id), [...offered, firstUpscale]).sort(), [...offered].sort());
+
+  library.edit(project.id, { kind: "approve", selection: first, candidateId: firstUpscale });
+  library.deleteCandidate(project.id, second, secondUpscale);
+  const remaining = pendingUpscaleIds(library.get(project.id), offered);
+  assert.deepEqual(remaining, [thirdUpscale]);
+
+  const saved = library.edit(project.id, { kind: "approveCandidates", candidateIds: remaining });
+  assert.equal(saved.slots[slotKey(first)].approvedId, firstUpscale);
+  assert.equal(saved.slots[slotKey(third)].approvedId, thirdUpscale);
+  assert.deepEqual(pendingUpscaleIds(saved, offered), []);
 });
 
 test("upscale sends the PNG to NovelAI's dedicated endpoint and reads its ZIP", async (t) => {
