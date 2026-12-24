@@ -2,7 +2,7 @@ import { useState } from "react";
 import { SAMPLERS, dimensionsForSize, modelSpec, type Settings } from "../shared/models.js";
 import {
   assetURL, buildRecipe, findSelection, spriteName,
-  type Candidate, type DesktopAPI, type Edit, type Named, type OpusAllowance, type Project, type Reference, type Selection,
+  type AccountAllowance, type Candidate, type DesktopAPI, type Edit, type Named, type Project, type Reference, type Selection,
 } from "../shared/project.js";
 import { estimateGenerationAnlas, UPSCALE_FACTOR, upscaleAnlas, MAX_UPSCALE_PIXELS } from "../shared/anlas.js";
 import { messageFor } from "./dialogs.js";
@@ -262,7 +262,7 @@ export function SpriteInspector({ project, selection, candidate, update, generat
   generate: (seed?: number) => void; importSprite: () => void;
   imageAction: "generate" | "upscale" | null; cancel: () => void;
   deleteCandidate: () => void; needsToken: boolean; busy: boolean; bulkRunning: boolean;
-  allowance: OpusAllowance | null; upscale: () => void; history: React.ReactNode;
+  allowance: AccountAllowance | null; upscale: () => void; history: React.ReactNode;
 }) {
   const { character, outfit, emotion, slot } = findSelection(project, selection);
   const recipe = buildRecipe(project, selection);

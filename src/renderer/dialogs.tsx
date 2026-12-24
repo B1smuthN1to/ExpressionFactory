@@ -4,7 +4,7 @@ import {
   approvedSprites, characterForOutfits, expressionForOutfits, expressionOutfitIds,
   expressionsNamed, projectWideExpression, slotKey, slotsForCharacter, slotsForEmotion,
   type Character, type DesktopAPI, type Emotion, type ExpressionEdit, type ExpressionScope, type ExportMode, type ExportProgress,
-  type OpusAllowance, type Outfit, type Project,
+  type AccountAllowance, type Outfit, type Project,
 } from "../shared/project.js";
 
 function isBackdropPoint(
@@ -290,7 +290,7 @@ export function MergeExpressionDialog({ project, expression, copies, close, merg
 }
 
 export function GenerationSettingsDialog({ settings, allowance, close, save }: {
-  settings: Settings; allowance: OpusAllowance | null; close: () => void; save: (settings: Settings) => Promise<void>;
+  settings: Settings; allowance: AccountAllowance | null; close: () => void; save: (settings: Settings) => Promise<void>;
 }) {
   const [draft, setDraft] = useState({
     ...settings, steps: String(settings.steps), guidance: String(settings.guidance), seed: String(settings.seed ?? ""),
