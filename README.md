@@ -1,3 +1,5 @@
+> One more eyebrow raise? My [Anlas tracker](https://github.com/prolix-oc/ExpressionFactory/pull/1) shows how many NovelAI credits you have left. Hover to see which came with your subscription and which you bought separately.
+
 # Expression Factory
 
 A local desktop workspace for creating expression sprites with NovelAI Diffusion V5 or V4.5 and exporting them for Lumiverse.
