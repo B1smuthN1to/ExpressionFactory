@@ -51,7 +51,7 @@ function OpusUsageSegment({ usage, exhausted }: { usage: OpusUsage; exhausted: b
   const refill = refillPercentPerDay && remainingPercent < 100
     ? " · Refills at " + percentFormat.format(refillPercentPerDay) + "% per day" : "";
   return <span className="account-meter" title={"Opus V5 usage · " + (exhausted
-    ? "limit reached — V5 generations cost Anlas, V4.5 stays free" : remaining + extra + refill)}>
+    ? "limit reached — V5 generations cost Anlas; eligible V4.5 generations are included with Opus (check the estimate)" : remaining + extra + refill)}>
     Opus <strong>{exhausted ? "V5 limit reached" : remaining}</strong>{extra}
   </span>;
 }

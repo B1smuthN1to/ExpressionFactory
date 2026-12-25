@@ -281,7 +281,7 @@ export function SpriteInspector({ project, selection, candidate, update, generat
     cost.usesAllowance ? "Uses Opus allowance" : cost.eligibilityUnknown ? "Paid rate before any allowance" : "",
     cost.references ? cost.references + " from Precise References"
       : !spec.references && recipe.references.length ? spec.label + " ignores Precise References" : "",
-    v5Exhausted ? "V5 usage limit reached · V4.5 stays free on Opus" : "",
+    v5Exhausted ? "V5 usage limit reached · eligible V4.5 generations included with Opus (check estimate)" : "",
   ].filter(Boolean).join(" · ");
   return <div className="sprite-inspector form-stack">
     <div><h3>{emotion.name}</h3><p className="muted">{character.name} / {outfit.name}</p>

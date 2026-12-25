@@ -344,8 +344,8 @@ export function GenerationSettingsDialog({ settings, allowance, close, save }: {
         ignored until you switch models.</p>}
       {spec.references && !spec.alpha && <p className="muted">{spec.label} has no native transparency, so sprites come back opaque. It also
         ignores Outfit References and caps reference strength at {spec.references.maxStrength}.</p>}
-      {v5Exhausted && <p className="muted">Your Opus V5 usage limit is reached, so V5 generations cost Anlas. V4.5 is
-        unmetered and stays free on Opus.</p>}
+      {v5Exhausted && <p className="muted">Your Opus V5 usage limit is reached, so V5 generations cost Anlas. Eligible
+        V4.5 generations are included with Opus; check the estimate before generating.</p>}
       {spec.alpha && <label className="checkbox"><input type="checkbox" checked={draft.transparent} disabled={busy}
         onChange={(event) => setDraft({ ...draft, transparent: event.target.checked })} /> Transparent background</label>}
       {error && <p role="alert" className="form-error">{error}</p>}
