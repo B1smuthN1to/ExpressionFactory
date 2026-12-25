@@ -30,7 +30,7 @@ npm start
 
 Open **Connect NovelAI** in the title bar and paste your Persistent API Token into the app. **Verify token** checks the account without generating an image. The app uses the system’s secure storage when available and can otherwise keep the token for the current session.
 
-For active Opus subscriptions, the title bar displays remaining V5 usage and any Extra Usage. Hover over the percentage to see the current refill rate when available. NovelAI does not reject V5 generations when that usage runs out — they silently start costing Anlas — so the badge reports **V5 limit reached** and the app points you at V4.5, which is unmetered and stays free on Opus.
+For active Opus subscriptions, the title bar displays remaining V5 usage and any Extra Usage. Hover over the percentage to see the current refill rate when available. NovelAI does not reject V5 generations when that usage runs out — they silently start costing Anlas — so the badge reports **V5 limit reached** and points you toward V4.5. Eligible V4.5 generations are included with Opus; check the estimate before generating.
 
 ## Create a pack
 
