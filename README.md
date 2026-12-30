@@ -1,4 +1,4 @@
-> One more eyebrow raise? My [Anlas tracker](https://github.com/prolix-oc/ExpressionFactory/pull/1) shows how many NovelAI credits you have left. Hover to see which came with your subscription and which you bought separately.
+> One more eyebrow raise? My merged [Anlas tracker (PR #1)](https://github.com/prolix-oc/ExpressionFactory/pull/1) shows how many NovelAI credits you have left right in the title bar. Hover to see which came with your subscription and which you bought separately.
 
 # Expression Factory
 
